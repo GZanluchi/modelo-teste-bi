@@ -1,23 +1,35 @@
 {
   "compilerOptions": {
     "allowJs": false,
+
     "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+
     "experimentalDecorators": true,
+
     "lib": [
       "dom",
       "es2020"
     ],
+
     "module": "esnext",
     "moduleResolution": "node",
+
     "target": "es2020",
+
     "sourceMap": true,
-    "declaration": true,
+
+    "declaration": false,
+
     "outDir": "./.tmp/build/",
+
     "strict": false,
     "strictNullChecks": false,
     "noImplicitAny": false,
+
     "skipLibCheck": true
   },
+
   "files": [
     "./src/visual.ts"
   ]
