@@ -8,13 +8,13 @@
     "lint": "eslint . --ext .ts"
   },
   "dependencies": {
-    "@types/three": "^0.149.0",
     "powerbi-visuals-api": "^5.11.1",
     "three": "0.149.0",
-    "web-ifc": "0.0.57",
+    "web-ifc": "0.0.77",
     "web-ifc-three": "0.0.126"
   },
   "devDependencies": {
+    "@types/three": "^0.149.0",
     "powerbi-visuals-tools": "^6.1.0",
     "typescript": "^5.5.4"
   }
