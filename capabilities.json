@@ -1,27 +1,49 @@
 {
+  "privileges": [
+    {
+      "name": "WebAccess",
+      "essential": true,
+      "parameters": [
+        "https://unpkg.com",
+        "https://grupoayoshii.sharepoint.com",
+        "https://grupoayoshii-my.sharepoint.com"
+      ]
+    }
+  ],
+
   "dataRoles": [
     {
-      "displayName": "URL do arquivo IFC",
-      "name": "ifcUrl",
+      "name": "modelId",
+      "displayName": "ID",
       "kind": "Grouping"
     },
     {
-      "displayName": "ID do elemento IFC",
-      "description": "GlobalId ou Express ID do elemento IFC.",
-      "name": "elementId",
+      "name": "modelUrl",
+      "displayName": "Model URL",
       "kind": "Grouping"
     },
     {
-      "displayName": "Valor para cor",
+      "name": "modelType",
+      "displayName": "Model Type",
+      "kind": "Grouping"
+    },
+    {
+      "name": "objectIdentifiers",
+      "displayName": "Object Identifiers",
+      "kind": "Grouping"
+    },
+    {
       "name": "colorValue",
+      "displayName": "Color Value",
       "kind": "Measure"
     },
     {
-      "displayName": "Tooltip",
       "name": "tooltip",
-      "kind": "Grouping"
+      "displayName": "Tooltip",
+      "kind": "GroupingOrMeasure"
     }
   ],
+
   "dataViewMappings": [
     {
       "categorical": {
@@ -29,12 +51,22 @@
           "select": [
             {
               "for": {
-                "in": "ifcUrl"
+                "in": "modelId"
               }
             },
             {
               "for": {
-                "in": "elementId"
+                "in": "modelUrl"
+              }
+            },
+            {
+              "for": {
+                "in": "modelType"
+              }
+            },
+            {
+              "for": {
+                "in": "objectIdentifiers"
               }
             },
             {
@@ -42,12 +74,7 @@
                 "in": "tooltip"
               }
             }
-          ],
-          "dataReductionAlgorithm": {
-            "top": {
-              "count": 30000
-            }
-          }
+          ]
         },
         "values": {
           "select": [
@@ -61,30 +88,8 @@
       }
     }
   ],
+
   "objects": {
-    "model": {
-      "displayName": "Modelo IFC",
-      "properties": {
-        "defaultUrl": {
-          "displayName": "URL padrão do IFC",
-          "type": {
-            "text": true
-          }
-        },
-        "wasmPath": {
-          "displayName": "Caminho do web-ifc.wasm",
-          "type": {
-            "text": true
-          }
-        },
-        "allowUpload": {
-          "displayName": "Permitir upload local",
-          "type": {
-            "bool": true
-          }
-        }
-      }
-    },
     "appearance": {
       "displayName": "Aparência",
       "properties": {
@@ -131,18 +136,26 @@
           }
         }
       }
+    },
+
+    "model": {
+      "displayName": "Modelo IFC",
+      "properties": {
+        "allowUpload": {
+          "displayName": "Permitir upload local",
+          "type": {
+            "bool": true
+          }
+        }
+      }
     }
   },
-  "privileges": [
-    {
-      "name": "WebAccess",
-      "essential": true,
-      "parameters": [
-        "https://*",
-        "http://localhost:*"
-      ]
-    }
-  ],
+
   "supportsHighlight": true,
-  "supportsLandingPage": true
+  "supportsLandingPage": true,
+  "supportsEmptyDataView": true,
+
+  "sorting": {
+    "default": {}
+  }
 }
