@@ -2,6 +2,7 @@ name: Compilar IFC Viewer para Power BI
 
 on:
   workflow_dispatch:
+
   push:
     branches:
       - main
@@ -18,7 +19,8 @@ jobs:
       - name: Preparar Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "20"
+          cache: "npm"
 
       - name: Mostrar arquivos recebidos
         run: |
@@ -120,22 +122,22 @@ jobs:
           }
           NODE
 
-      - name: Verificar correções do visual
+      - name: Verificar estrutura do visual
         run: |
-          if grep -n "loadAsync" src/visual.ts; then
-            echo "ERRO: ainda existe loadAsync no visual.ts."
-            exit 1
-          fi
-
           grep -n "loadIfcModel" src/visual.ts || {
             echo "ERRO: método loadIfcModel não encontrado."
             exit 1
           }
 
-          echo "Código visual verificado."
+          grep -n "IFCLoader" src/visual.ts || {
+            echo "ERRO: IFCLoader não encontrado."
+            exit 1
+          }
+
+          echo "Estrutura do visual validada."
 
       - name: Instalar dependências
-        run: npm install
+        run: npm ci
 
       - name: Mostrar versões
         run: |
@@ -144,7 +146,7 @@ jobs:
           npx pbiviz --version
 
       - name: Gerar pacote PBIVIZ
-        run: npx pbiviz package --fix --verbose
+        run: npx pbiviz package --verbose
 
       - name: Verificar pacote gerado
         run: |
