@@ -13,34 +13,24 @@
 
   "dataRoles": [
     {
-      "name": "modelId",
-      "displayName": "ID",
+      "displayName": "URL do arquivo IFC",
+      "name": "ifcUrl",
       "kind": "Grouping"
     },
     {
-      "name": "modelUrl",
-      "displayName": "Model URL",
+      "displayName": "ID do elemento IFC",
+      "name": "elementId",
       "kind": "Grouping"
     },
     {
-      "name": "modelType",
-      "displayName": "Model Type",
-      "kind": "Grouping"
-    },
-    {
-      "name": "objectIdentifiers",
-      "displayName": "Object Identifiers",
-      "kind": "Grouping"
-    },
-    {
+      "displayName": "Valor para cor",
       "name": "colorValue",
-      "displayName": "Color Value",
       "kind": "Measure"
     },
     {
-      "name": "tooltip",
       "displayName": "Tooltip",
-      "kind": "GroupingOrMeasure"
+      "name": "tooltip",
+      "kind": "Grouping"
     }
   ],
 
@@ -51,22 +41,12 @@
           "select": [
             {
               "for": {
-                "in": "modelId"
+                "in": "ifcUrl"
               }
             },
             {
               "for": {
-                "in": "modelUrl"
-              }
-            },
-            {
-              "for": {
-                "in": "modelType"
-              }
-            },
-            {
-              "for": {
-                "in": "objectIdentifiers"
+                "in": "elementId"
               }
             },
             {
@@ -90,31 +70,35 @@
   ],
 
   "objects": {
+    "model": {
+      "displayName": "Modelo IFC",
+      "properties": {
+        "defaultUrl": {
+          "displayName": "URL padrão do IFC",
+          "type": {
+            "text": true
+          }
+        },
+        "wasmPath": {
+          "displayName": "Caminho do web-ifc.wasm",
+          "type": {
+            "text": true
+          }
+        },
+        "allowUpload": {
+          "displayName": "Permitir upload local",
+          "type": {
+            "bool": true
+          }
+        }
+      }
+    },
+
     "appearance": {
       "displayName": "Aparência",
       "properties": {
         "backgroundColor": {
           "displayName": "Cor de fundo",
-          "type": {
-            "fill": {
-              "solid": {
-                "color": true
-              }
-            }
-          }
-        },
-        "modelColor": {
-          "displayName": "Cor padrão do modelo",
-          "type": {
-            "fill": {
-              "solid": {
-                "color": true
-              }
-            }
-          }
-        },
-        "selectionColor": {
-          "displayName": "Cor do elemento selecionado",
           "type": {
             "fill": {
               "solid": {
@@ -136,26 +120,9 @@
           }
         }
       }
-    },
-
-    "model": {
-      "displayName": "Modelo IFC",
-      "properties": {
-        "allowUpload": {
-          "displayName": "Permitir upload local",
-          "type": {
-            "bool": true
-          }
-        }
-      }
     }
   },
 
   "supportsHighlight": true,
-  "supportsLandingPage": true,
-  "supportsEmptyDataView": true,
-
-  "sorting": {
-    "default": {}
-  }
+  "supportsLandingPage": true
 }
