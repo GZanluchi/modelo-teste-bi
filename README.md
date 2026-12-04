@@ -1,62 +1,161 @@
 # IFC Viewer 3D para Power BI
 
-Visual customizado para abrir modelos IFC dentro de relatórios Power BI, navegar em 3D e fazer seleção cruzada entre elementos BIM e os demais visuais.
+Visual customizado para abrir modelos IFC dentro de relatórios Power BI, permitindo navegação 3D, seleção de elementos BIM e integração com filtros e seleções do Power BI.
 
 ## Funcionalidades
 
-- Abre IFC por URL HTTPS ou por upload local.
-- Orbit, zoom, pan, enquadramento e grade de referência.
-- Clique em um objeto para obter `Express ID` e `GlobalId`.
-- Seleção cruzada com outros visuais através do campo **ID do elemento IFC**.
-- Tooltip textual associado ao elemento.
-- Configurações de fundo, grade, barra de ferramentas e caminho do WASM.
+- Abertura de modelos IFC por URL HTTPS.
+- Upload local de arquivos `.ifc`.
+- Navegação 3D com orbit, zoom e pan.
+- Enquadramento automático do modelo.
+- Grade de referência opcional.
+- Identificação de elementos por `GlobalId` e `Express ID`.
+- Seleção cruzada entre elementos do modelo e outros visuais do Power BI.
+- Exibição de tooltip associada aos elementos.
+- Configurações de aparência diretamente no painel de formatação.
 
-## Preparação
+## Requisitos
 
-Requisitos: Node.js LTS, Power BI Desktop e o modo de desenvolvedor de visuais habilitado.
+- Node.js 20 LTS
+- Power BI Desktop
+- Modo de desenvolvedor de visuais habilitado
+- Acesso à internet para carregamento do WASM (quando utilizado o valor padrão)
+
+## Desenvolvimento
+
+Instalar dependências:
 
 ```bash
 npm install
+```
+
+Executar em modo de desenvolvimento:
+
+```bash
 npm run start
 ```
 
-Para gerar o pacote:
+## Geração do pacote
+
+Para gerar o arquivo PBIVIZ:
 
 ```bash
 npm run package
 ```
 
-O arquivo final será criado em `dist/*.pbiviz`.
+O pacote compilado será disponibilizado em:
 
-## Campos do visual
+```text
+dist/*.pbiviz
+```
 
-1. **URL do arquivo IFC**: uma URL HTTPS acessível pelo navegador e com CORS habilitado.
-2. **ID do elemento IFC**: use `GlobalId` (recomendado) ou `Express ID`.
-3. **Valor para cor**: reservado para evolução de coloração condicional.
-4. **Tooltip**: texto exibido após clicar no elemento.
+## Campos do Visual
 
-## Uso recomendado
+### URL do arquivo IFC
 
-- Hospede o `.ifc` e o `web-ifc.wasm` em um endpoint corporativo com HTTPS e CORS.
-- No painel Formatar, informe o caminho do WASM. O valor padrão usa unpkg apenas para desenvolvimento.
-- Para produção, prefira hospedar o WASM no mesmo domínio do IFC.
-- O upload local é válido apenas durante a sessão atual. Para atualização e compartilhamento no Power BI Service, use URL.
+URL HTTPS do arquivo IFC.
 
-## Limitações conhecidas do MVP
+O endpoint deve:
 
-- A cor condicional está preparada no modelo de dados, mas ainda não cria subsets coloridos.
-- Modelos muito grandes podem consumir memória significativa no navegador.
-- URLs sem CORS ou bloqueadas por política organizacional não poderão ser abertas.
-- A certificação AppSource exige revisão adicional de dependências, acesso externo e privacidade.
+- Permitir acesso ao arquivo
+- Suportar CORS
+- Retornar diretamente o conteúdo IFC
 
-## Modelo de dados sugerido
+### ID do elemento IFC
 
-Uma tabela com uma linha por componente BIM:
+Campo utilizado para associação entre os elementos do modelo e os dados do Power BI.
 
-- `IfcUrl`
-- `GlobalId`
-- `Status`
-- `IndicadorNumerico`
-- `Descricao`
+Pode ser:
 
-Associe `IfcUrl`, `GlobalId`, `IndicadorNumerico` e `Descricao` aos campos correspondentes do visual.
+- GlobalId (recomendado)
+- Express ID
+
+### Valor para cor
+
+Campo reservado para futuras implementações de coloração condicional.
+
+### Tooltip
+
+Texto exibido quando o elemento é selecionado.
+
+## Configurações Disponíveis
+
+### Modelo IFC
+
+- URL padrão do IFC
+- Caminho do arquivo WASM
+- Permitir upload local
+
+### Aparência
+
+- Cor de fundo
+- Mostrar grade
+- Mostrar barra de ferramentas
+
+## Uso Recomendado
+
+### Desenvolvimento
+
+Utilizar:
+
+```text
+https://unpkg.com/web-ifc@0.0.57/
+```
+
+como caminho padrão do WASM.
+
+### Produção
+
+Recomenda-se:
+
+- Hospedar o arquivo IFC em um ambiente corporativo HTTPS
+- Hospedar o WASM internamente
+- Utilizar o mesmo domínio para IFC e WASM sempre que possível
+- Garantir políticas CORS adequadas
+
+## Limitações Conhecidas
+
+- A coloração condicional ainda não está implementada.
+- Modelos IFC muito grandes podem consumir memória significativa.
+- URLs sem suporte a CORS não poderão ser carregadas.
+- Algumas políticas corporativas podem bloquear downloads externos.
+- A publicação no AppSource exige validações adicionais de segurança e privacidade.
+
+## Modelo de Dados Sugerido
+
+| IfcUrl | GlobalId | Status | IndicadorNumerico | Descricao |
+|---------|---------|---------|---------|---------|
+
+Mapeamento recomendado:
+
+| Campo Power BI | Campo do Visual |
+|---------------|---------------|
+| IfcUrl | URL do arquivo IFC |
+| GlobalId | ID do elemento IFC |
+| IndicadorNumerico | Valor para cor |
+| Descricao | Tooltip |
+
+## Estrutura do Projeto
+
+```text
+.github/workflows/build-pbiviz.yml
+capabilities.json
+package.json
+pbiviz.json
+tsconfig.json
+
+visual.ts
+visual.less
+
+icon.png
+README.md
+```
+
+## Tecnologias Utilizadas
+
+- Power BI Custom Visuals API 5.11.1
+- Three.js 0.149.0
+- web-ifc 0.0.57
+- web-ifc-three 0.0.126
+- TypeScript 5.x
+- GitHub Actions
