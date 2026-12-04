@@ -1,4 +1,14 @@
 node_modules/
 dist/
 .tmp/
+
 *.pbiviz
+*.log
+
+coverage/
+
+.DS_Store
+Thumbs.db
+
+.vscode/
+.idea/
