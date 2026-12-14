@@ -1,20 +1,21 @@
 {
   "name": "ifc-viewer-powerbi-visual",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
+    "embed-wasm": "node scripts/embed-wasm.js",
+    "prestart": "npm run embed-wasm",
     "start": "pbiviz start",
-    "package": "pbiviz package",
-    "lint": "eslint . --ext .ts"
+    "prepackage": "npm run embed-wasm",
+    "package": "pbiviz package"
   },
   "dependencies": {
     "powerbi-visuals-api": "^5.11.1",
     "three": "0.149.0",
-    "web-ifc": "0.0.77",
-    "web-ifc-three": "0.0.126"
+    "web-ifc": "0.0.77"
   },
   "devDependencies": {
-    "@types/three": "^0.149.0",
+    "@types/three": "0.149.0",
     "powerbi-visuals-tools": "^6.1.0",
     "typescript": "^5.5.4"
   }

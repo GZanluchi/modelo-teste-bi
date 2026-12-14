@@ -2,94 +2,87 @@
   "privileges": [
     {
       "name": "WebAccess",
-      "essential": true,
+      "essential": false,
       "parameters": [
-        "https://unpkg.com",
-        "https://grupoayoshii.sharepoint.com",
-        "https://grupoayoshii-my.sharepoint.com"
+        "https://*.sharepoint.com",
+        "https://*.blob.core.windows.net"
       ]
     }
   ],
 
   "dataRoles": [
     {
-      "displayName": "URL do arquivo IFC",
-      "name": "ifcUrl",
+      "displayName": "Modelo (nome do arquivo)",
+      "name": "modelName",
       "kind": "Grouping"
     },
     {
-      "displayName": "ID do elemento IFC",
-      "name": "elementId",
+      "displayName": "Índice do bloco",
+      "name": "chunkIndex",
       "kind": "Grouping"
     },
     {
-      "displayName": "Valor para cor",
-      "name": "colorValue",
+      "displayName": "Dados do bloco (base64)",
+      "name": "chunkData",
+      "kind": "Grouping"
+    },
+    {
+      "displayName": "Medida de destaque (opcional)",
+      "name": "highlightIds",
       "kind": "Measure"
-    },
-    {
-      "displayName": "Tooltip",
-      "name": "tooltip",
-      "kind": "Grouping"
     }
   ],
 
   "dataViewMappings": [
     {
-      "categorical": {
-        "categories": {
+      "conditions": [
+        {
+          "modelName": { "max": 1 },
+          "chunkIndex": { "max": 1 },
+          "chunkData": { "max": 1 },
+          "highlightIds": { "max": 1 }
+        }
+      ],
+      "table": {
+        "rows": {
           "select": [
-            {
-              "for": {
-                "in": "ifcUrl"
-              }
-            },
-            {
-              "for": {
-                "in": "elementId"
-              }
-            },
-            {
-              "for": {
-                "in": "tooltip"
-              }
-            }
-          ]
-        },
-        "values": {
-          "select": [
-            {
-              "bind": {
-                "to": "colorValue"
-              }
-            }
-          ]
+            { "for": { "in": "modelName" } },
+            { "for": { "in": "chunkIndex" } },
+            { "for": { "in": "chunkData" } },
+            { "for": { "in": "highlightIds" } }
+          ],
+          "dataReductionAlgorithm": {
+            "window": { "count": 30000 }
+          }
         }
       }
     }
   ],
 
   "objects": {
+    "general": {
+      "displayName": "Geral",
+      "properties": {
+        "filter": {
+          "type": { "filter": true }
+        }
+      }
+    },
+
     "model": {
       "displayName": "Modelo IFC",
       "properties": {
-        "defaultUrl": {
-          "displayName": "URL padrão do IFC",
-          "type": {
-            "text": true
-          }
+        "directUrl": {
+          "displayName": "URL direta (opcional, exige CORS)",
+          "type": { "text": true }
         },
         "wasmPath": {
-          "displayName": "Caminho do web-ifc.wasm",
-          "type": {
-            "text": true
-          }
+          "displayName": "Pasta do WASM (vazio = embutido)",
+          "type": { "text": true }
         },
         "allowUpload": {
-          "displayName": "Permitir upload local",
-          "type": {
-            "bool": true
-          }
+          "displayName": "Permitir abrir arquivo local",
+          "type": { "bool": true }
         }
       }
     },
@@ -99,30 +92,52 @@
       "properties": {
         "backgroundColor": {
           "displayName": "Cor de fundo",
-          "type": {
-            "fill": {
-              "solid": {
-                "color": true
-              }
-            }
-          }
+          "type": { "fill": { "solid": { "color": true } } }
         },
         "showGrid": {
           "displayName": "Mostrar grade",
-          "type": {
-            "bool": true
-          }
+          "type": { "bool": true }
         },
         "showToolbar": {
           "displayName": "Mostrar barra de ferramentas",
-          "type": {
-            "bool": true
-          }
+          "type": { "bool": true }
+        }
+      }
+    },
+
+    "highlight": {
+      "displayName": "Destaque e seleção",
+      "properties": {
+        "isolate": {
+          "displayName": "Ocultar elementos fora do filtro",
+          "type": { "bool": true }
+        },
+        "ghostOpacity": {
+          "displayName": "Opacidade dos demais (0 a 1)",
+          "type": { "numeric": true }
+        },
+        "selectionColor": {
+          "displayName": "Cor da seleção",
+          "type": { "fill": { "solid": { "color": true } } }
+        }
+      }
+    },
+
+    "interaction": {
+      "displayName": "Filtro cruzado",
+      "properties": {
+        "filterTable": {
+          "displayName": "Tabela de elementos",
+          "type": { "text": true }
+        },
+        "filterColumn": {
+          "displayName": "Coluna GlobalId",
+          "type": { "text": true }
         }
       }
     }
   },
 
-  "supportsHighlight": true,
-  "supportsLandingPage": true
+  "supportsLandingPage": true,
+  "supportsMultiVisualSelection": false
 }

@@ -1,0 +1,27 @@
+-- Medida: IFC Destaque
+-- Coloque no campo "Medida de destaque (opcional)" do visual.
+--
+-- Retornos (lidos pelo visual):
+--   "*"           -> sem filtro de elementos: mostra tudo normalmente
+--   "#id1,id2,.." -> destaca só esses GlobalIds (demais ficam transparentes/ocultos)
+--   ""            -> demais blocos (texto vazio, não BLANK, para a linha não sumir)
+--
+-- Requer as tabelas ModelosIFC, ElementosIFC e a dimensão Modelos (ver powerquery/).
+
+IFC Destaque =
+VAR EhPrimeiroBloco = MIN ( ModelosIFC[Indice] ) = 0
+VAR Atuais = COUNTROWS ( ElementosIFC )
+VAR TotalDosModelos =
+    CALCULATE (
+        COUNTROWS ( ElementosIFC ),
+        ALL ( ElementosIFC ),
+        VALUES ( Modelos[Modelo] )
+    )
+VAR Lista =
+    CONCATENATEX ( VALUES ( ElementosIFC[GlobalId] ), ElementosIFC[GlobalId], "," )
+RETURN
+    IF (
+        EhPrimeiroBloco,
+        IF ( Atuais < TotalDosModelos, "#" & Lista, "*" ),
+        ""
+    )

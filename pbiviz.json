@@ -4,8 +4,8 @@
     "displayName": "IFC Viewer 3D",
     "guid": "IFCViewer3D8A4D913E9B424F4FAD6F25845215B213",
     "visualClassName": "Visual",
-    "version": "1.0.0.1",
-    "description": "Visualização interativa de modelos IFC/BIM com seleção cruzada no Power BI.",
+    "version": "1.1.0.0",
+    "description": "Visualização de modelos IFC/BIM carregados do SharePoint via Power Query, com destaque por filtros e filtro cruzado por GlobalId.",
     "supportUrl": "https://github.com/",
     "gitHubUrl": "https://github.com/"
   },

@@ -1,161 +1,82 @@
-# IFC Viewer 3D para Power BI
+# IFC Viewer 3D para Power BI — v1.1
 
-Visual customizado para abrir modelos IFC dentro de relatórios Power BI, permitindo navegação 3D, seleção de elementos BIM e integração com filtros e seleções do Power BI.
+Visual customizado que abre modelos IFC guardados no **SharePoint** dentro de relatórios Power BI, sem upload manual, com destaque por filtros e filtro cruzado por `GlobalId`.
 
-## Funcionalidades
+## Por que a v1.0 não funcionava com link do SharePoint
 
-- Abertura de modelos IFC por URL HTTPS.
-- Upload local de arquivos `.ifc`.
-- Navegação 3D com orbit, zoom e pan.
-- Enquadramento automático do modelo.
-- Grade de referência opcional.
-- Identificação de elementos por `GlobalId` e `Express ID`.
-- Seleção cruzada entre elementos do modelo e outros visuais do Power BI.
-- Exibição de tooltip associada aos elementos.
-- Configurações de aparência diretamente no painel de formatação.
+| Problema | Efeito |
+|---|---|
+| O visual roda em sandbox (origem `null`) e o SharePoint exige login e não libera CORS para essa origem | O `fetch` do link devolve erro ou a página HTML de login, nunca o IFC |
+| `web-ifc-three@0.0.126` depende de `web-ifc@0.0.39`, mas o WASM vinha do unpkg na 0.0.57 (e o package.json pedia 0.0.77) | JS e WASM de versões diferentes: falhas aleatórias ao abrir modelos |
+| `web-ifc-three` está descontinuado | Sem correções |
+| Sem `getFormattingModel` (obrigatório na API 5.x) | As opções nunca apareciam no painel de formatação |
 
-## Requisitos
+A alternativa de pedir um token Entra ID dentro do visual não se aplica: a Authentication API só funciona para visuais publicados no AppSource e vem desabilitada por padrão no tenant.
 
-- Node.js 20 LTS
-- Power BI Desktop
-- Modo de desenvolvedor de visuais habilitado
-- Acesso à internet para carregamento do WASM (quando utilizado o valor padrão)
+## Nova arquitetura
 
-## Desenvolvimento
-
-Instalar dependências:
-
-```bash
-npm install
+```
+SharePoint (pasta de modelos)
+   │  Power Query: SharePoint.Files (Conta organizacional, atualização agendada no Serviço)
+   ▼
+ModelosIFC  [Modelo | Indice | Dados]   ← IFC comprimido (GZip) → base64 → blocos de 30.000 caracteres
+   │
+   ▼
+Visual: junta os blocos → descomprime (DecompressionStream nativo) → web-ifc (WASM embutido) → three.js
 ```
 
-Executar em modo de desenvolvimento:
+* **Autenticação e atualização** ficam com o Power BI, que já sabe ler o SharePoint.
+* **WASM embutido no .pbiviz**: sem CDN externo e sem divergência de versão.
+* **Geometria mesclada em lotes**: poucas chamadas de desenho, mesmo com dezenas de milhares de elementos.
+* **Vários modelos ao mesmo tempo** (federação), com origem comum para não perder alinhamento nem precisão em coordenadas georreferenciadas.
+* Modos alternativos mantidos: **URL direta** (só para servidores com CORS, ex.: Azure Blob com SAS) e **Abrir IFC** local.
 
-```bash
-npm run start
-```
+## Passo a passo no Power BI Desktop
 
-## Geração do pacote
+1. **Obter dados → Consulta nula**, uma para cada arquivo da pasta `powerquery/`, com o mesmo nome:
+   * `ArquivosIFC` — ajuste `UrlSite` e `TrechoPasta`. Clique com o botão direito → desmarque *Habilitar carga*.
+   * `ModelosIFC` — blocos do modelo (vai para o visual).
+   * `ElementosIFC` — GlobalIds extraídos do IFC (opcional: destaque e filtro cruzado).
+   * `Modelos` — dimensão para a segmentação "qual modelo abrir".
+2. Autenticação: **Conta organizacional**.
+3. Relacionamentos (1:*, direção única): `Modelos[Modelo] → ModelosIFC[Modelo]` e `Modelos[Modelo] → ElementosIFC[Modelo]`. **Não** relacione `ModelosIFC` com `ElementosIFC`.
+4. Crie a medida de `dax/IFC_Destaque.dax`.
+5. No visual:
 
-Para gerar o arquivo PBIVIZ:
+| Campo do visual | Campo do modelo |
+|---|---|
+| Modelo (nome do arquivo) | `ModelosIFC[Modelo]` |
+| Índice do bloco | `ModelosIFC[Indice]` (sem resumir) |
+| Dados do bloco (base64) | `ModelosIFC[Dados]` |
+| Medida de destaque (opcional) | `[IFC Destaque]` |
 
-```bash
-npm run package
-```
+6. Painel de formatação → **Filtro cruzado**: Tabela `ElementosIFC`, Coluna `GlobalId`. A partir daí, clicar num elemento 3D filtra os outros visuais (Ctrl/Shift + clique = seleção múltipla).
+7. Segmentação com `Modelos[Modelo]` escolhe quais modelos carregar. Segmentações em colunas de `ElementosIFC` destacam os elementos no 3D.
 
-O pacote compilado será disponibilizado em:
+## Compilação (sem Node local)
 
-```text
-dist/*.pbiviz
-```
+Suba o repositório no GitHub (estrutura abaixo) e rode o workflow **Compilar IFC Viewer para Power BI**. O `.pbiviz` fica em *Artifacts*.
 
-## Campos do Visual
-
-### URL do arquivo IFC
-
-URL HTTPS do arquivo IFC.
-
-O endpoint deve:
-
-- Permitir acesso ao arquivo
-- Suportar CORS
-- Retornar diretamente o conteúdo IFC
-
-### ID do elemento IFC
-
-Campo utilizado para associação entre os elementos do modelo e os dados do Power BI.
-
-Pode ser:
-
-- GlobalId (recomendado)
-- Express ID
-
-### Valor para cor
-
-Campo reservado para futuras implementações de coloração condicional.
-
-### Tooltip
-
-Texto exibido quando o elemento é selecionado.
-
-## Configurações Disponíveis
-
-### Modelo IFC
-
-- URL padrão do IFC
-- Caminho do arquivo WASM
-- Permitir upload local
-
-### Aparência
-
-- Cor de fundo
-- Mostrar grade
-- Mostrar barra de ferramentas
-
-## Uso Recomendado
-
-### Desenvolvimento
-
-Utilizar:
-
-```text
-https://unpkg.com/web-ifc@0.0.57/
-```
-
-como caminho padrão do WASM.
-
-### Produção
-
-Recomenda-se:
-
-- Hospedar o arquivo IFC em um ambiente corporativo HTTPS
-- Hospedar o WASM internamente
-- Utilizar o mesmo domínio para IFC e WASM sempre que possível
-- Garantir políticas CORS adequadas
-
-## Limitações Conhecidas
-
-- A coloração condicional ainda não está implementada.
-- Modelos IFC muito grandes podem consumir memória significativa.
-- URLs sem suporte a CORS não poderão ser carregadas.
-- Algumas políticas corporativas podem bloquear downloads externos.
-- A publicação no AppSource exige validações adicionais de segurança e privacidade.
-
-## Modelo de Dados Sugerido
-
-| IfcUrl | GlobalId | Status | IndicadorNumerico | Descricao |
-|---------|---------|---------|---------|---------|
-
-Mapeamento recomendado:
-
-| Campo Power BI | Campo do Visual |
-|---------------|---------------|
-| IfcUrl | URL do arquivo IFC |
-| GlobalId | ID do elemento IFC |
-| IndicadorNumerico | Valor para cor |
-| Descricao | Tooltip |
-
-## Estrutura do Projeto
+Com Node 20 local: `npm install` e `npm run package` (gera o WASM embutido e o pacote em `dist/`).
 
 ```text
 .github/workflows/build-pbiviz.yml
-capabilities.json
-package.json
-pbiviz.json
-tsconfig.json
-
-visual.ts
-visual.less
-
-icon.png
-README.md
+assets/icon.png
+dax/IFC_Destaque.dax
+powerquery/*.pq
+scripts/embed-wasm.js
+src/visual.ts
+style/visual.less
+capabilities.json  package.json  pbiviz.json  tsconfig.json  .gitignore
 ```
 
-## Tecnologias Utilizadas
+O workflow também aceita `visual.ts`, `visual.less`, `embed-wasm.js` e `icon.png` soltos na raiz.
 
-- Power BI Custom Visuals API 5.11.1
-- Three.js 0.149.0
-- web-ifc 0.0.57
-- web-ifc-three 0.0.126
-- TypeScript 5.x
-- GitHub Actions
+## Limitações e pontos a verificar
+
+* **Tamanho**: o IFC vai para o modelo semântico como texto. Um IFC de 50 MB costuma comprimir bem com GZip (texto STEP), mas a taxa real depende do arquivo. Teste com o maior modelo antes de publicar.
+* **Volume de dados do visual**: o visual pede os blocos em segmentos de 30.000 linhas (`fetchMoreData`). O limite total de memória que o Power BI entrega a um visual não foi medido aqui. Verifique com o maior modelo.
+* **Medida de destaque**: a lista de GlobalIds é um texto único. Com filtros que deixam muitos milhares de elementos, o texto fica grande. Use o destaque com filtros seletivos.
+* `ElementosIFC` usa um leitor simples (uma entidade por linha). Para extração completa de propriedades, prefira exportar via IfcOpenShell.
+* A seleção por clique percorre todos os triângulos (sem BVH). Em modelos muito grandes, o clique pode levar algumas centenas de ms.
+* `.ifczip` não é suportado; use `.ifc`.
