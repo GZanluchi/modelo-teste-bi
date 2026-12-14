@@ -25,7 +25,6 @@ const version = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "u
 const base64 = fs.readFileSync(wasmFile).toString("base64");
 
 const content =
-    "/* eslint-disable */\n" +
     "// Gerado por scripts/embed-wasm.js. Não editar nem versionar.\n" +
     "export const WEB_IFC_VERSION = " + JSON.stringify(version) + ";\n" +
     "export const WEB_IFC_WASM_BASE64 = " + JSON.stringify(base64) + ";\n";

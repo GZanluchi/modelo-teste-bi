@@ -1,4 +1,4 @@
-# IFC Viewer 3D para Power BI — v1.1
+# IFC Viewer 3D para Power BI — v1.2
 
 Visual customizado que abre modelos IFC guardados no **SharePoint** dentro de relatórios Power BI, sem upload manual, com destaque por filtros e filtro cruzado por `GlobalId`.
 
@@ -31,6 +31,27 @@ Visual: junta os blocos → descomprime (DecompressionStream nativo) → web-ifc
 * **Vários modelos ao mesmo tempo** (federação), com origem comum para não perder alinhamento nem precisão em coordenadas georreferenciadas.
 * Modos alternativos mantidos: **URL direta** (só para servidores com CORS, ex.: Azure Blob com SAS) e **Abrir IFC** local.
 
+## Abertura rápida: formato .ifcgeo (v1.2)
+
+Abrir um IFC exige ler todo o texto STEP e gerar os triângulos, o que leva de segundos a minutos num IFC de 20 a 100 MB. O `.ifcgeo` guarda a geometria já pronta:
+
+* **Geometrias únicas + instâncias**: janelas, portas e peças repetidas são gravadas uma vez só.
+* **Posições quantizadas em 16 bits por geometria**: erro de até metade de (tamanho da peça ÷ 65.535). Uma peça de 70 m fica com erro de cerca de 0,5 mm.
+* **Translações em precisão dupla**: coordenadas georreferenciadas não tremem.
+* **Metadados embutidos** (GlobalId, tipo IFC, nome): o destaque e o painel de informações não dependem do web-ifc.
+
+Fluxo:
+
+1. Abra `converter/conversor-ifcgeo.html` no Chrome ou no Edge (precisa de internet para baixar o motor IFC). Arraste os `.ifc` e baixe os `.ifcgeo`.
+2. Salve cada `.ifcgeo` na mesma pasta do SharePoint, com o mesmo nome do IFC (`Obra X.ifc` → `Obra X.ifcgeo`).
+3. Atualize o relatório. `ModelosIFC` usa o `.ifcgeo` quando ele é igual ou mais novo que o `.ifc`. A coluna `Fonte` mostra qual arquivo foi usado.
+
+No visual:
+
+* Ao trocar de obra, a anterior fica **em cache na memória**. Voltar para ela não remonta nada (limite total de cerca de 9 milhões de vértices; acima disso, sai a obra usada há mais tempo).
+* A barra de status mostra o tempo de cada etapa (por exemplo, `Obra X: otimizado, descompactar 0,3 s + montar 0,8 s`, ou `cache`).
+* O tempo que o Power BI leva para **entregar os blocos** ao visual não pode ser medido pelo visual e continua existindo a cada troca de obra.
+
 ## Passo a passo no Power BI Desktop
 
 1. **Obter dados → Consulta nula**, uma para cada arquivo da pasta `powerquery/`, com o mesmo nome:
@@ -62,6 +83,8 @@ Com Node 20 local: `npm install` e `npm run package` (gera o WASM embutido e o p
 ```text
 .github/workflows/build-pbiviz.yml
 assets/icon.png
+converter/conversor-ifcgeo.html
+converter/ifcgeo-writer.mjs
 dax/IFC_Destaque.dax
 powerquery/*.pq
 scripts/embed-wasm.js
@@ -79,4 +102,6 @@ O workflow também aceita `visual.ts`, `visual.less`, `embed-wasm.js` e `icon.pn
 * **Medida de destaque**: a lista de GlobalIds é um texto único. Com filtros que deixam muitos milhares de elementos, o texto fica grande. Use o destaque com filtros seletivos.
 * `ElementosIFC` usa um leitor simples (uma entidade por linha). Para extração completa de propriedades, prefira exportar via IfcOpenShell.
 * A seleção por clique percorre todos os triângulos (sem BVH). Em modelos muito grandes, o clique pode levar algumas centenas de ms.
+* O conversor usa o mesmo motor (web-ifc 0.0.77, 12 segmentos por círculo) do visual. Os dois caminhos geram a mesma geometria, a menos da quantização.
+* Na v1.2, `Modelo` passou a ser o nome **sem extensão** (`Obra X`), para juntar `.ifc` e `.ifcgeo`.
 * `.ifczip` não é suportado; use `.ifc`.

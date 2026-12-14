@@ -1,20 +1,36 @@
 // =============================================================================
 // Consulta: ModelosIFC   (vai para o visual: Modelo | Indice | Dados)
-// Comprime cada IFC (GZip), converte para base64 e fatia em blocos de texto.
-// Blocos de 30.000 caracteres: múltiplo de 4 e abaixo do limite de 32.766
-// caracteres por valor de texto.
+// Para cada modelo usa o .ifcgeo (otimizado) se ele for igual ou mais novo
+// que o .ifc; senão usa o .ifc (lento, até alguém converter de novo).
+// Coluna "Fonte" mostra qual foi usado — útil numa tabela de conferência.
 // =============================================================================
 let
     TamanhoBloco = 30000,
 
-    Base = ArquivosIFC,
-    ComTexto = Table.AddColumn(
-        Base,
-        "Base64",
-        each Binary.ToText(Binary.Compress([Content], Compression.GZip), BinaryEncoding.Base64),
-        type text
+    Agrupado = Table.Group(
+        ArquivosIFC,
+        {"Modelo"},
+        {{"Arquivo", (t) =>
+            let
+                Geo = Table.SelectRows(t, each [Extensao] = ".ifcgeo"),
+                Ifc = Table.SelectRows(t, each [Extensao] = ".ifc"),
+                UsaGeo = not Table.IsEmpty(Geo)
+                    and (Table.IsEmpty(Ifc) or List.Max(Geo[Date modified]) >= List.Max(Ifc[Date modified]))
+            in
+                if UsaGeo then Table.Max(Geo, "Date modified") else Table.Max(Ifc, "Date modified"),
+          type record}}
     ),
-    SemBinario = Table.RemoveColumns(ComTexto, {"Content", "Folder Path"}),
+    Expandido = Table.ExpandRecordColumn(Agrupado, "Arquivo", {"Extensao", "Date modified", "Content"}),
+    ComFonte  = Table.AddColumn(Expandido, "Fonte", each
+                    if [Extensao] = ".ifcgeo" then "Otimizado" else "IFC (converter)", type text),
+
+    // .ifcgeo já vem compactado pelo conversor; o .ifc é compactado aqui.
+    ComTexto = Table.AddColumn(ComFonte, "Base64", each
+        if [Extensao] = ".ifcgeo"
+        then Binary.ToText([Content], BinaryEncoding.Base64)
+        else Binary.ToText(Binary.Compress([Content], Compression.GZip), BinaryEncoding.Base64),
+        type text),
+    SemBinario = Table.RemoveColumns(ComTexto, {"Content", "Extensao"}),
 
     ComBlocos = Table.AddColumn(
         SemBinario,
@@ -32,10 +48,11 @@ let
                 )
     ),
     SemBase64 = Table.RemoveColumns(ComBlocos, {"Base64"}),
-    Expandido = Table.ExpandTableColumn(SemBase64, "Blocos", {"Indice", "Dados"}),
+    Expandido2 = Table.ExpandTableColumn(SemBase64, "Blocos", {"Indice", "Dados"}),
     Tipado = Table.TransformColumnTypes(
-        Expandido,
-        {{"Modelo", type text}, {"Indice", Int64.Type}, {"Dados", type text}, {"Date modified", type datetime}}
+        Expandido2,
+        {{"Modelo", type text}, {"Indice", Int64.Type}, {"Dados", type text},
+         {"Date modified", type datetime}, {"Fonte", type text}}
     )
 in
     Tipado

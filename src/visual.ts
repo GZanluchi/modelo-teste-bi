@@ -13,6 +13,9 @@
  */
 
 import powerbi from "powerbi-visuals-api";
+// Estilos do visual (sem este import o pbiviz 6 não aplica o visual.less).
+// @ts-ignore: módulo .less resolvido pelo webpack do pbiviz
+import "./../style/visual.less";
 
 import {
     AmbientLight,
@@ -62,6 +65,12 @@ const MAX_BATCH_VERTICES = 3000000;
 
 /** Chave do modelo aberto manualmente (URL direta ou upload). */
 const MANUAL_KEY = "__manual__";
+
+/**
+ * Orçamento de vértices mantidos em memória (visíveis + ocultos). Modelos
+ * ocultos ao trocar de obra ficam em cache até estourar este limite (LRU).
+ */
+const MAX_CACHED_VERTICES = 9000000;
 
 /** FilterAction da API (merge = 0, remove = 1). Literais evitam const enum. */
 const FILTER_MERGE = 0;
@@ -121,15 +130,43 @@ interface Batch {
     triOwner: Int32Array;
 }
 
+interface ElementInfo {
+    expressId: number;
+    globalId: string;
+    type: string;
+    name: string;
+}
+
 interface LoadedModel {
     key: string;
     label: string;
     signature: string;
+    /** id no web-ifc; -1 para modelos .ifcgeo (não usam web-ifc). */
     modelID: number;
     batches: Batch[];
     elementKeys: string[];
     keyToGlobal: Map<string, string>;
     globalIndexed: boolean;
+    /** Metadados embutidos (.ifcgeo). */
+    info: Map<string, ElementInfo> | null;
+    visible: boolean;
+    lastUsed: number;
+    vertexCount: number;
+    source: "ifc" | "ifcgeo";
+}
+
+/** Conteúdo de um arquivo .ifcgeo já separado em seções. */
+export interface IfcGeoData {
+    header: any;
+    gInts: Uint32Array;
+    gFloats: Float64Array;
+    positions: Uint16Array;
+    normals: Int8Array;
+    indices16: Uint16Array;
+    indices32: Uint32Array;
+    pRot: Float32Array;
+    pTrans: Float64Array;
+    pInts: Uint32Array;
 }
 
 interface DesiredModel {
@@ -239,6 +276,51 @@ export function looksLikeIfc(bytes: Uint8Array): boolean {
     return /ISO-10303-21/.test(headText(bytes, 256));
 }
 
+/** Magic "IFCG" do formato pré-processado. */
+export function isIfcGeo(bytes: Uint8Array): boolean {
+    return bytes.length > 12 &&
+        bytes[0] === 0x49 && bytes[1] === 0x46 && bytes[2] === 0x43 && bytes[3] === 0x47;
+}
+
+export function parseIfcGeo(bytes: Uint8Array): IfcGeoData {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const version = view.getUint32(4, true);
+    if (version !== 1) {
+        throw new Error("Versão de .ifcgeo não suportada (" + version + "). Atualize o visual.");
+    }
+    const jsonLength = view.getUint32(8, true);
+    const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + jsonLength)));
+    const binaryStart = (12 + jsonLength + 7) & ~7;
+
+    const section = (name: string, Type: any): any => {
+        const entry = header.sections[name];
+        const offset = binaryStart + entry[0];
+        const count = entry[1];
+        const byteLength = count * Type.BYTES_PER_ELEMENT;
+        if (offset + byteLength > bytes.length) {
+            throw new Error("Arquivo .ifcgeo incompleto (seção " + name + ").");
+        }
+        const absolute = bytes.byteOffset + offset;
+        if (absolute % Type.BYTES_PER_ELEMENT === 0) {
+            return new Type(bytes.buffer, absolute, count);
+        }
+        return new Type(bytes.slice(offset, offset + byteLength).buffer);
+    };
+
+    return {
+        header,
+        gInts: section("gInts", Uint32Array),
+        gFloats: section("gFloats", Float64Array),
+        positions: section("positions", Uint16Array),
+        normals: section("normals", Int8Array),
+        indices16: section("indices16", Uint16Array),
+        indices32: section("indices32", Uint32Array),
+        pRot: section("pRot", Float32Array),
+        pTrans: section("pTrans", Float64Array),
+        pInts: section("pInts", Uint32Array)
+    };
+}
+
 export function looksLikeHtml(bytes: Uint8Array): boolean {
     return /^\s*(<!doctype html|<html|<\?xml)/i.test(headText(bytes, 256));
 }
@@ -305,7 +387,7 @@ async function runDecompression(bytes: Uint8Array, format: string): Promise<Uint
 
 /** Aceita IFC puro, GZip (Compression.GZip) ou Deflate (Compression.Deflate). */
 export async function inflateIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
-    if (looksLikeIfc(bytes)) {
+    if (looksLikeIfc(bytes) || isIfcGeo(bytes)) {
         return bytes;
     }
     if (bytes.length > 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
@@ -328,10 +410,10 @@ export async function inflateIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
     for (const format of formats) {
         try {
             const out = await runDecompression(bytes, format);
-            if (looksLikeIfc(out)) {
+            if (looksLikeIfc(out) || isIfcGeo(out)) {
                 return out;
             }
-            lastError = new Error("O conteúdo descomprimido não começa com ISO-10303-21.");
+            lastError = new Error("O conteúdo descomprimido não é IFC nem .ifcgeo.");
         } catch (error) {
             lastError = error;
         }
@@ -392,6 +474,7 @@ export class Visual implements IVisual {
     private loadedDirectUrl = "";
     private highlight: Set<string> | null = null;
     private lastHighlightRaw: string | null | undefined = undefined;
+    private lastTimings = "";
     private selected = new Set<string>();
     private appliedIsolate = DEFAULT_SETTINGS.isolate;
     private downX = 0;
@@ -585,7 +668,7 @@ export class Visual implements IVisual {
         this.fileInput = document.createElement("input");
         this.fileInput.className = "ifc-file";
         this.fileInput.type = "file";
-        this.fileInput.accept = ".ifc";
+        this.fileInput.accept = ".ifc,.ifcgeo";
 
         this.uploadButton = this.createButton("Abrir IFC", (): void => this.fileInput.click());
         this.toolbar.appendChild(this.uploadButton);
@@ -850,34 +933,59 @@ export class Visual implements IVisual {
         const errors: string[] = [];
 
         // 1) Remove modelos de dados que saíram do filtro ou mudaram.
+        const now = Date.now();
+        const timings: string[] = [];
+
+        // 1) Obras que saíram do filtro ficam ocultas (cache); as que mudaram são recarregadas.
         for (const [key, model] of Array.from(this.models.entries())) {
             if (key === MANUAL_KEY) {
                 continue;
             }
             const desired = data.models.get(key);
-            if (!desired || desired.signature !== model.signature) {
+            if (desired && desired.signature !== model.signature) {
                 this.unloadModel(key);
+                changed = true;
+            } else if (!desired && model.visible) {
+                this.setModelVisible(model, false);
                 changed = true;
             }
         }
 
-        // 2) Carrega os novos.
+        // 2) Mostra as que estão em cache e carrega as novas.
         for (const desired of Array.from(data.models.values())) {
-            if (this.models.has(desired.key)) {
+            const cached = this.models.get(desired.key);
+            if (cached) {
+                cached.lastUsed = now;
+                if (!cached.visible) {
+                    this.setModelVisible(cached, true);
+                    timings.push(desired.label + ": cache");
+                    changed = true;
+                }
                 continue;
             }
             try {
                 this.setStatus("Montando " + desired.label + " (" + desired.chunks.length + " blocos)...");
                 await nextFrame();
+                const t0 = performance.now();
                 const packed = base64ToBytes(desired.chunks.join(""));
                 const bytes = await inflateIfNeeded(packed);
+                const t1 = performance.now();
                 await this.loadModelFromBytes(desired.key, desired.label, bytes, desired.signature);
+                const t2 = performance.now();
+                const loaded = this.models.get(desired.key);
+                timings.push(
+                    desired.label + ": " + (loaded && loaded.source === "ifcgeo" ? "otimizado" : "IFC") +
+                    ", descompactar " + this.seconds(t1 - t0) + " + montar " + this.seconds(t2 - t1)
+                );
                 changed = true;
             } catch (error) {
                 console.error(error);
                 errors.push(desired.label + ": " + this.errorText(error));
             }
         }
+
+        this.evictHiddenModels();
+        this.lastTimings = timings.join(" | ");
 
         // 3) URL direta configurada no painel.
         const url = this.settings.directUrl;
@@ -902,7 +1010,7 @@ export class Visual implements IVisual {
         await this.applyHighlight(data.highlightRaw);
 
         // 4) Estado final na tela.
-        if (this.models.size === 0) {
+        if (this.visibleModels().length === 0) {
             if (errors.length > 0) {
                 this.showLanding("Erro ao carregar IFC", errors.join("\n"));
             } else {
@@ -925,7 +1033,7 @@ export class Visual implements IVisual {
     private summaryText(): string {
         let elements = 0;
         const labels: string[] = [];
-        this.models.forEach((m: LoadedModel): void => {
+        this.visibleModels().forEach((m: LoadedModel): void => {
             elements += m.elementKeys.length;
             labels.push(m.label);
         });
@@ -933,7 +1041,50 @@ export class Visual implements IVisual {
         if (this.highlight) {
             text += " | " + this.highlight.size + " em destaque";
         }
+        if (this.lastTimings) {
+            text += " | " + this.lastTimings;
+        }
         return text;
+    }
+
+    private seconds(ms: number): string {
+        return (ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + " s";
+    }
+
+    private visibleModels(): LoadedModel[] {
+        return Array.from(this.models.values()).filter((m: LoadedModel): boolean => m.visible);
+    }
+
+    private setModelVisible(model: LoadedModel, visible: boolean): void {
+        if (model.visible === visible) {
+            return;
+        }
+        model.visible = visible;
+        for (const batch of model.batches) {
+            if (visible) {
+                this.scene.add(batch.mesh);
+            } else {
+                this.scene.remove(batch.mesh);
+            }
+        }
+    }
+
+    /** Descarta modelos ocultos mais antigos quando a memória passa do orçamento. */
+    private evictHiddenModels(): void {
+        let total = 0;
+        this.models.forEach((m: LoadedModel): void => {
+            total += m.vertexCount;
+        });
+        const hidden = Array.from(this.models.values())
+            .filter((m: LoadedModel): boolean => !m.visible)
+            .sort((a: LoadedModel, b: LoadedModel): number => a.lastUsed - b.lastUsed);
+        for (const model of hidden) {
+            if (total <= MAX_CACHED_VERTICES) {
+                break;
+            }
+            total -= model.vertexCount;
+            this.unloadModel(model.key);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1020,9 +1171,19 @@ export class Visual implements IVisual {
     }
 
     private async loadModelFromBytes(key: string, label: string, bytes: Uint8Array, signature: string): Promise<void> {
+        // Caminho rápido: geometria pré-processada, sem web-ifc/WASM.
+        if (isIfcGeo(bytes)) {
+            this.setStatus("Montando " + label + " (otimizado)...");
+            await nextFrame();
+            const data = parseIfcGeo(bytes);
+            const built = this.buildFromIfcGeo(data, key);
+            this.registerModel(key, label, signature, -1, built.batches, built.info, "ifcgeo");
+            return;
+        }
+
         const api = await this.ensureApi();
 
-        this.setStatus("Processando geometria de " + label + "...");
+        this.setStatus("Processando IFC de " + label + " (converta para .ifcgeo para abrir mais rápido)...");
         await nextFrame();
 
         const modelID = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 12 } as any);
@@ -1038,12 +1199,35 @@ export class Visual implements IVisual {
             throw error;
         }
 
+        this.registerModel(key, label, signature, modelID, batches, null, "ifc");
+    }
+
+    private registerModel(
+        key: string,
+        label: string,
+        signature: string,
+        modelID: number,
+        batches: Batch[],
+        info: Map<string, ElementInfo> | null,
+        source: "ifc" | "ifcgeo"
+    ): void {
         const keys = new Set<string>();
+        let vertexCount = 0;
         for (const batch of batches) {
             this.scene.add(batch.mesh);
+            vertexCount += (batch.geometry.getAttribute("position") as BufferAttribute).array.length / 3;
             for (const element of batch.elements) {
                 keys.add(element.key);
             }
+        }
+
+        const keyToGlobal = new Map<string, string>();
+        if (info) {
+            info.forEach((value: ElementInfo, elementKey: string): void => {
+                if (value.globalId) {
+                    keyToGlobal.set(elementKey, value.globalId);
+                }
+            });
         }
 
         this.models.set(key, {
@@ -1053,8 +1237,13 @@ export class Visual implements IVisual {
             modelID,
             batches,
             elementKeys: Array.from(keys),
-            keyToGlobal: new Map(),
-            globalIndexed: false
+            keyToGlobal,
+            globalIndexed: info !== null,
+            info,
+            visible: true,
+            lastUsed: Date.now(),
+            vertexCount,
+            source
         });
 
         // Força recalcular o destaque com o novo modelo.
@@ -1062,6 +1251,98 @@ export class Visual implements IVisual {
         for (const batch of batches) {
             this.rebuildBatch(batch);
         }
+    }
+
+    /**
+     * Expande o .ifcgeo (geometrias únicas + instâncias) nos mesmos lotes do
+     * caminho IFC. Cada geometria única é decodificada uma só vez.
+     */
+    private buildFromIfcGeo(
+        data: IfcGeoData,
+        modelKey: string
+    ): { batches: Batch[]; info: Map<string, ElementInfo> } {
+        const meta = data.header.meta;
+        const geometryCount = data.gInts.length / 5;
+        const decoded: Float64Array[] = new Array(geometryCount);
+
+        const vertexData = (gi: number): Float64Array => {
+            const cached = decoded[gi];
+            if (cached) {
+                return cached;
+            }
+            const vertexCount = data.gInts[gi * 5];
+            const offset = data.gInts[gi * 5 + 2] * 3;
+            const f = gi * 6;
+            const minX = data.gFloats[f], minY = data.gFloats[f + 1], minZ = data.gFloats[f + 2];
+            const sx = data.gFloats[f + 3], sy = data.gFloats[f + 4], sz = data.gFloats[f + 5];
+            const out = new Float64Array(vertexCount * 6);
+            for (let v = 0; v < vertexCount; v++) {
+                const s = offset + v * 3;
+                const o = v * 6;
+                out[o] = minX + data.positions[s] * sx;
+                out[o + 1] = minY + data.positions[s + 1] * sy;
+                out[o + 2] = minZ + data.positions[s + 2] * sz;
+                out[o + 3] = data.normals[s] / 127;
+                out[o + 4] = data.normals[s + 1] / 127;
+                out[o + 5] = data.normals[s + 2] / 127;
+            }
+            decoded[gi] = out;
+            return out;
+        };
+
+        const indexData = (gi: number): Uint16Array | Uint32Array => {
+            const count = data.gInts[gi * 5 + 1];
+            const offset = data.gInts[gi * 5 + 3];
+            return data.gInts[gi * 5 + 4]
+                ? data.indices32.subarray(offset, offset + count)
+                : data.indices16.subarray(offset, offset + count);
+        };
+
+        const batches: Batch[] = [];
+        let builder = new BatchBuilder();
+        const instances = data.pInts.length / 3;
+        const transform = new Array<number>(16);
+        const color = { x: 0, y: 0, z: 0, w: 1 };
+        const pg = { flatTransformation: transform, color };
+        transform[3] = 0; transform[7] = 0; transform[11] = 0; transform[15] = 1;
+
+        for (let p = 0; p < instances; p++) {
+            const gi = data.pInts[p * 3];
+            const ei = data.pInts[p * 3 + 1];
+            const rgba = data.pInts[p * 3 + 2];
+            const r = p * 9;
+            transform[0] = data.pRot[r]; transform[1] = data.pRot[r + 1]; transform[2] = data.pRot[r + 2];
+            transform[4] = data.pRot[r + 3]; transform[5] = data.pRot[r + 4]; transform[6] = data.pRot[r + 5];
+            transform[8] = data.pRot[r + 6]; transform[9] = data.pRot[r + 7]; transform[10] = data.pRot[r + 8];
+            transform[12] = data.pTrans[p * 3]; transform[13] = data.pTrans[p * 3 + 1]; transform[14] = data.pTrans[p * 3 + 2];
+            color.x = (rgba & 255) / 255;
+            color.y = ((rgba >>> 8) & 255) / 255;
+            color.z = ((rgba >>> 16) & 255) / 255;
+            color.w = ((rgba >>> 24) & 255) / 255;
+
+            const vertexCount = data.gInts[gi * 5];
+            if (!builder.isEmpty() && builder.vertexCount + vertexCount > MAX_BATCH_VERTICES) {
+                batches.push(this.finishBatch(builder, modelKey));
+                builder = new BatchBuilder();
+            }
+            const key = modelKey + "#" + meta.expressId[ei];
+            this.appendPlacedGeometry(builder, key, pg, vertexData(gi), indexData(gi));
+        }
+        if (!builder.isEmpty()) {
+            batches.push(this.finishBatch(builder, modelKey));
+        }
+
+        const info = new Map<string, ElementInfo>();
+        for (let i = 0; i < meta.expressId.length; i++) {
+            const expressId = meta.expressId[i];
+            info.set(modelKey + "#" + expressId, {
+                expressId,
+                globalId: meta.globalId[i] || "",
+                type: meta.types[meta.typeIndex[i]] || "",
+                name: meta.name[i] || ""
+            });
+        }
+        return { batches, info };
     }
 
     private extractGeometry(api: IfcAPI, modelID: number, modelKey: string): Batch[] {
@@ -1109,12 +1390,19 @@ export class Visual implements IVisual {
         builder: BatchBuilder,
         key: string,
         pg: any,
-        vertices: Float32Array,
-        indices: Uint32Array
+        vertices: ArrayLike<number>,
+        indices: ArrayLike<number>
     ): void {
         const t: number[] = pg.flatTransformation;
         if (!this.origin) {
-            this.origin = new Vector3(t[12], t[13], t[14]);
+            // Origem = posição real do primeiro vértice (em precisão dupla). Funciona
+            // também quando a geometria já vem em coordenadas georreferenciadas.
+            const x0 = vertices[0], y0 = vertices[1], z0 = vertices[2];
+            this.origin = new Vector3(
+                t[0] * x0 + t[4] * y0 + t[8] * z0 + t[12],
+                t[1] * x0 + t[5] * y0 + t[9] * z0 + t[13],
+                t[2] * x0 + t[6] * y0 + t[10] * z0 + t[14]
+            );
         }
         const ox = this.origin.x;
         const oy = this.origin.y;
@@ -1225,7 +1513,7 @@ export class Visual implements IVisual {
             this.scene.remove(batch.mesh);
             batch.geometry.dispose();
         }
-        if (this.api) {
+        if (this.api && model.modelID >= 0) {
             try {
                 this.api.CloseModel(model.modelID);
             } catch (error) {
@@ -1348,6 +1636,9 @@ export class Visual implements IVisual {
         if (cached) {
             return cached;
         }
+        if (!this.api || model.modelID < 0) {
+            return "";
+        }
         try {
             const line: any = this.api.GetLine(model.modelID, this.expressIdOf(key), false);
             const value = line && line.GlobalId ? (line.GlobalId.value !== undefined ? line.GlobalId.value : line.GlobalId) : "";
@@ -1375,7 +1666,7 @@ export class Visual implements IVisual {
 
     private pick(event: PointerEvent): void {
         const meshes: Mesh[] = [];
-        this.models.forEach((m: LoadedModel): void => {
+        this.visibleModels().forEach((m: LoadedModel): void => {
             m.batches.forEach((b: Batch): void => {
                 meshes.push(b.mesh);
             });
@@ -1442,7 +1733,8 @@ export class Visual implements IVisual {
     private pruneSelection(): void {
         let changed = false;
         Array.from(this.selected).forEach((key: string): void => {
-            if (!this.modelOf(key)) {
+            const owner = this.modelOf(key);
+            if (!owner || !owner.visible) {
                 this.selected.delete(key);
                 changed = true;
             }
@@ -1507,7 +1799,7 @@ export class Visual implements IVisual {
         const chunks: Float32Array[] = [];
         let total = 0;
 
-        this.models.forEach((model: LoadedModel): void => {
+        this.visibleModels().forEach((model: LoadedModel): void => {
             for (const batch of model.batches) {
                 const positionAttr = batch.geometry.getAttribute("position") as BufferAttribute;
                 const positions = positionAttr.array as Float32Array;
@@ -1551,7 +1843,7 @@ export class Visual implements IVisual {
         while (this.info.firstChild) {
             this.info.removeChild(this.info.firstChild);
         }
-        if (!key || !this.api) {
+        if (!key) {
             this.info.style.display = "none";
             if (this.models.size > 0) {
                 this.setStatus(this.summaryText());
@@ -1565,11 +1857,14 @@ export class Visual implements IVisual {
             return;
         }
         const expressId = this.expressIdOf(key);
+        const embedded = model.info ? model.info.get(key) : undefined;
         let line: any = null;
-        try {
-            line = this.api.GetLine(model.modelID, expressId, false);
-        } catch (error) {
-            line = null;
+        if (!embedded && this.api && model.modelID >= 0) {
+            try {
+                line = this.api.GetLine(model.modelID, expressId, false);
+            } catch (error) {
+                line = null;
+            }
         }
 
         const field = (name: string): string => {
@@ -1580,7 +1875,7 @@ export class Visual implements IVisual {
             return decodeIfcString(String(raw));
         };
 
-        let typeName = "";
+        let typeName = embedded ? embedded.type : "";
         try {
             const anyApi: any = this.api;
             if (line && typeof anyApi.GetNameFromTypeCode === "function") {
@@ -1593,7 +1888,7 @@ export class Visual implements IVisual {
         const rows: [string, string][] = [
             ["Modelo", model.label],
             ["Tipo IFC", typeName],
-            ["Nome", field("Name")],
+            ["Nome", embedded ? embedded.name : field("Name")],
             ["Tipo", field("ObjectType")],
             ["Tag", field("Tag")],
             ["GlobalId", this.readGlobalId(model, key)],
@@ -1629,7 +1924,7 @@ export class Visual implements IVisual {
 
     private fitAll(): void {
         const box = new Box3();
-        this.models.forEach((model: LoadedModel): void => {
+        this.visibleModels().forEach((model: LoadedModel): void => {
             for (const batch of model.batches) {
                 if (batch.geometry.boundingBox) {
                     box.union(batch.geometry.boundingBox);

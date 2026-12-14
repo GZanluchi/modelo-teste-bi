@@ -8,7 +8,7 @@ let
     Prefixos = {"IFCREL", "IFCPROPERTY", "IFCELEMENTQUANTITY", "IFCOWNERHISTORY",
                 "IFCOPENINGELEMENT", "IFCPROJECT", "IFCPRESENTATION", "IFCQUANTITY"},
 
-    Base = Table.SelectColumns(ArquivosIFC, {"Modelo", "Content"}),
+    Base = Table.SelectColumns(Table.SelectRows(ArquivosIFC, each [Extensao] = ".ifc"), {"Modelo", "Content"}),
 
     ComLinhas = Table.AddColumn(Base, "Linhas", each
         let

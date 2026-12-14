@@ -6,7 +6,7 @@
 // NÃO relacione ModelosIFC com ElementosIFC diretamente.
 // =============================================================================
 let
-    Base = Table.SelectColumns(ArquivosIFC, {"Modelo", "Folder Path", "Date modified"}),
-    Tipado = Table.TransformColumnTypes(Base, {{"Modelo", type text}, {"Date modified", type datetime}})
+    Base = Table.Distinct(Table.SelectColumns(ArquivosIFC, {"Modelo"})),
+    Tipado = Table.TransformColumnTypes(Base, {{"Modelo", type text}})
 in
     Tipado
