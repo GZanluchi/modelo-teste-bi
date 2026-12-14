@@ -1509,7 +1509,8 @@ export class Visual implements IVisual {
 
         this.models.forEach((model: LoadedModel): void => {
             for (const batch of model.batches) {
-                const positions = batch.geometry.getAttribute("position").array as Float32Array;
+                const positionAttr = batch.geometry.getAttribute("position") as BufferAttribute;
+                const positions = positionAttr.array as Float32Array;
                 for (const element of batch.elements) {
                     if (!this.selected.has(element.key)) {
                         continue;
