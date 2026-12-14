@@ -2,7 +2,6 @@ name: Compilar IFC Viewer para Power BI
 
 on:
   workflow_dispatch:
-
   push:
     branches:
       - main
@@ -21,152 +20,55 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Mostrar arquivos recebidos
-        run: |
-          echo "Diretório atual:"
-          pwd
-
-          echo "Arquivos existentes:"
-          find . -maxdepth 3 -type f \
-            -not -path "./.git/*" \
-            | sort
-
+      # Aceita o repositório organizado em pastas OU com todos os arquivos na raiz.
       - name: Organizar estrutura do projeto
         run: |
-          mkdir -p assets
-          mkdir -p src
-          mkdir -p style
-
-          if [ -f "icon.png" ]; then
-            cp icon.png assets/icon.png
-            echo "icon.png copiado para assets/icon.png"
-          fi
-
-          if [ -f "visual.ts" ]; then
-            cp visual.ts src/visual.ts
-            echo "visual.ts copiado para src/visual.ts"
-          fi
-
-          if [ -f "visual.less" ]; then
-            cp visual.less style/visual.less
-            echo "visual.less copiado para style/visual.less"
-          fi
+          mkdir -p assets src style scripts
+          [ -f icon.png ] && cp icon.png assets/icon.png || true
+          [ -f visual.ts ] && cp visual.ts src/visual.ts || true
+          [ -f visual.less ] && cp visual.less style/visual.less || true
+          [ -f embed-wasm.js ] && cp embed-wasm.js scripts/embed-wasm.js || true
+          find . -maxdepth 3 -type f -not -path "./.git/*" -not -path "./node_modules/*" | sort
 
       - name: Verificar arquivos obrigatórios
         run: |
-          test -f package.json || {
-            echo "ERRO: package.json não encontrado."
-            exit 1
-          }
+          for f in package.json pbiviz.json capabilities.json tsconfig.json \
+                   assets/icon.png src/visual.ts style/visual.less scripts/embed-wasm.js; do
+            test -f "$f" || { echo "ERRO: $f não encontrado."; exit 1; }
+          done
+          grep -q "IfcAPI" src/visual.ts || { echo "ERRO: src/visual.ts não é a versão 1.1 (sem IfcAPI)."; exit 1; }
+          if grep -q "web-ifc-three" package.json src/visual.ts; then
+            echo "ERRO: ainda há referência a web-ifc-three (descontinuado)."; exit 1
+          fi
+          echo "Estrutura OK."
 
-          test -f pbiviz.json || {
-            echo "ERRO: pbiviz.json não encontrado."
-            exit 1
-          }
-
-          test -f capabilities.json || {
-            echo "ERRO: capabilities.json não encontrado."
-            exit 1
-          }
-
-          test -f tsconfig.json || {
-            echo "ERRO: tsconfig.json não encontrado."
-            exit 1
-          }
-
-          test -f assets/icon.png || {
-            echo "ERRO: assets/icon.png não encontrado."
-            exit 1
-          }
-
-          test -f src/visual.ts || {
-            echo "ERRO: src/visual.ts não encontrado."
-            exit 1
-          }
-
-          test -f style/visual.less || {
-            echo "ERRO: style/visual.less não encontrado."
-            exit 1
-          }
-
-          echo "Todos os arquivos obrigatórios foram encontrados."
-
-      - name: Validar arquivos JSON
+      - name: Validar JSON
         run: |
-          node <<'NODE'
-          const fs = require("fs");
-
-          const files = [
-            "package.json",
-            "pbiviz.json",
-            "capabilities.json",
-            "tsconfig.json"
-          ];
-
-          let hasError = false;
-
-          for (const file of files) {
-            try {
-              JSON.parse(fs.readFileSync(file, "utf8"));
-              console.log("VALIDO: " + file);
-            } catch (error) {
-              hasError = true;
-              console.error("INVALIDO: " + file);
-              console.error(error.message);
-            }
-          }
-
-          if (hasError) {
-            process.exit(1);
-          }
-          NODE
-
-      - name: Verificar estrutura do visual
-        run: |
-          grep -n "loadIfcModel" src/visual.ts || {
-            echo "ERRO: método loadIfcModel não encontrado."
-            exit 1
-          }
-
-          grep -n "IFCLoader" src/visual.ts || {
-            echo "ERRO: IFCLoader não encontrado."
-            exit 1
-          }
-
-          echo "Estrutura do visual validada."
+          node -e '
+            for (const f of ["package.json","pbiviz.json","capabilities.json","tsconfig.json"]) {
+              JSON.parse(require("fs").readFileSync(f, "utf8"));
+              console.log("VALIDO: " + f);
+            }'
 
       - name: Instalar dependências
         run: npm install
 
-      - name: Mostrar versões
+      - name: Versões
         run: |
           node --version
-          npm --version
           npx pbiviz --version
+          node -p "'web-ifc ' + require('./node_modules/web-ifc/package.json').version"
 
+      # "npm run package" executa antes o scripts/embed-wasm.js (prepackage).
       - name: Gerar pacote PBIVIZ
-        run: npx pbiviz package --verbose
+        run: npm run package -- --verbose
 
       - name: Verificar pacote gerado
         run: |
-          echo "Conteúdo da pasta dist:"
-
-          if [ ! -d "dist" ]; then
-            echo "ERRO: a pasta dist não foi criada."
-            exit 1
-          fi
-
           ls -la dist
-
           PBIVIZ_FILE="$(find dist -maxdepth 1 -type f -name '*.pbiviz' -print -quit)"
-
-          if [ -z "$PBIVIZ_FILE" ]; then
-            echo "ERRO: nenhum arquivo .pbiviz foi gerado."
-            exit 1
-          fi
-
-          echo "Pacote encontrado:"
-          echo "$PBIVIZ_FILE"
+          test -n "$PBIVIZ_FILE" || { echo "ERRO: nenhum .pbiviz gerado."; exit 1; }
+          echo "Pacote: $PBIVIZ_FILE"
 
       - name: Disponibilizar arquivo compilado
         uses: actions/upload-artifact@v4
