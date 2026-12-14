@@ -17,9 +17,23 @@
  *   pRot     f32 x9 por instância (colunas 0-2 da matriz)
  *   pTrans   f64 x3 por instância (translação absoluta)
  *   pInts    u32 x3 por instância: geometria, elemento, cor RGBA
+ *
+ * Metadados (JSON "meta"): expressId[], globalId[], name[], types[], typeIndex[],
+ *   storeys[{name, elevation, globalId}], storeyIndex[] (-1 = sem pavimento).
+ *   Campos novos são opcionais: leitores antigos os ignoram.
  */
 
 export const IFCGEO_VERSION = 1;
+
+/** Categorias que o conversor pode deixar de fora (nomes de entidade IFC). */
+export const EXCLUDE_GROUPS = {
+    reinforcement: ["IFCREINFORCINGBAR", "IFCREINFORCINGMESH", "IFCREINFORCINGELEMENT",
+        "IFCTENDON", "IFCTENDONANCHOR", "IFCTENDONCONDUIT"],
+    furniture: ["IFCFURNISHINGELEMENT", "IFCFURNITURE", "IFCSYSTEMFURNITUREELEMENT"]
+};
+
+/** Nunca desenhados: vazios de abertura e elementos virtuais. */
+const ALWAYS_EXCLUDED = ["IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE", "IFCVIRTUALELEMENT"];
 
 class Grow {
     constructor(Type, capacity = 1 << 14) {
@@ -51,6 +65,21 @@ function fieldValue(line, name) {
     return raw === null || raw === undefined ? "" : String(raw);
 }
 
+function refValue(ref) {
+    if (ref === null || ref === undefined) return -1;
+    if (typeof ref === "number") return ref;
+    return ref.value !== undefined ? Number(ref.value) : -1;
+}
+
+function vectorToArray(vector) {
+    if (!vector) return [];
+    if (Array.isArray(vector)) return vector;
+    const out = [];
+    const n = typeof vector.size === "function" ? vector.size() : 0;
+    for (let i = 0; i < n; i++) out.push(vector.get(i));
+    return out;
+}
+
 export function decodeIfcString(value) {
     if (!value) return "";
     return value
@@ -63,13 +92,76 @@ export function decodeIfcString(value) {
 }
 
 /**
+ * Pavimento de cada elemento: segue IfcRelContainedInSpatialStructure e
+ * IfcRelAggregates (peça → conjunto, elemento → ambiente) até um IfcBuildingStorey.
+ */
+export function readStoreys(api, modelID, codes) {
+    const result = { storeys: [], byExpressId: new Map(), storeyOf: () => -1 };
+    if (!codes || !codes.IFCBUILDINGSTOREY) return result;
+
+    const storeyIds = vectorToArray(api.GetLineIDsWithType(modelID, codes.IFCBUILDINGSTOREY));
+    if (storeyIds.length === 0) return result;
+
+    const storeys = storeyIds.map((id) => {
+        let line = null;
+        try { line = api.GetLine(modelID, id, false); } catch (e) { line = null; }
+        const elevation = Number(fieldValue(line, "Elevation"));
+        return {
+            id,
+            name: decodeIfcString(fieldValue(line, "Name")) || decodeIfcString(fieldValue(line, "LongName")) || ("Pavimento #" + id),
+            elevation: Number.isFinite(elevation) ? elevation : null,
+            globalId: fieldValue(line, "GlobalId")
+        };
+    });
+    storeys.sort((a, b) => (a.elevation ?? 0) - (b.elevation ?? 0));
+    const storeyIndex = new Map(storeys.map((s, i) => [s.id, i]));
+
+    const container = new Map();
+    const readRelations = (code, from, to) => {
+        if (!code) return;
+        for (const relId of vectorToArray(api.GetLineIDsWithType(modelID, code))) {
+            let rel = null;
+            try { rel = api.GetLine(modelID, relId, false); } catch (e) { rel = null; }
+            if (!rel) continue;
+            const parent = refValue(rel[from]);
+            const children = Array.isArray(rel[to]) ? rel[to] : [];
+            for (const child of children) {
+                const childId = refValue(child);
+                if (childId >= 0 && !container.has(childId)) container.set(childId, parent);
+            }
+        }
+    };
+    readRelations(codes.IFCRELCONTAINEDINSPATIALSTRUCTURE, "RelatingStructure", "RelatedElements");
+    readRelations(codes.IFCRELAGGREGATES, "RelatingObject", "RelatedObjects");
+
+    const cache = new Map();
+    const storeyOf = (id) => {
+        if (cache.has(id)) return cache.get(id);
+        let current = id;
+        let found = -1;
+        for (let depth = 0; depth < 16 && current >= 0; depth++) {
+            if (storeyIndex.has(current)) { found = storeyIndex.get(current); break; }
+            current = container.has(current) ? container.get(current) : -1;
+        }
+        cache.set(id, found);
+        return found;
+    };
+
+    result.storeys = storeys.map((s) => ({ name: s.name, elevation: s.elevation, globalId: s.globalId }));
+    result.storeyOf = storeyOf;
+    return result;
+}
+
+/**
  * Converte um modelo aberto no web-ifc para bytes IFCGEO (sem compressão).
  * @param api      instância de IfcAPI já inicializada
  * @param modelID  id retornado por OpenModel
  * @param source   nome do arquivo de origem
  * @param onProgress (opcional) callback(texto)
+ * @param options  { exclude: string[] (nomes IFC), codes: constantes do web-ifc }
  */
-export function buildIfcGeo(api, modelID, source, onProgress) {
+export function buildIfcGeo(api, modelID, source, onProgress, options = {}) {
+    const excluded = new Set(ALWAYS_EXCLUDED.concat(options.exclude || []).map((s) => s.toUpperCase()));
     const geomIndex = new Map();
     const elementIndex = new Map();
     const expressIds = [];
@@ -80,13 +172,16 @@ export function buildIfcGeo(api, modelID, source, onProgress) {
     const normals = new Grow(Int8Array, 1 << 18);
     const indices16 = new Grow(Uint16Array, 1 << 18);
     const indices32 = new Grow(Uint32Array);
-    const pRot = new Grow(Float32Array);
-    const pTrans = new Grow(Float64Array);
-    const pInts = new Grow(Uint32Array);
+    const instances = []; // [gi, ei, rgba, r0..r8, tx, ty, tz]
 
     let geometryCount = 0;
     let vertexTotal = 0;
+    let vertexBeforeWeld = 0;
     let triangleInstances = 0;
+    let skippedByType = 0;
+
+    // Tabela de fusão de vértices (reaproveitada entre geometrias).
+    let table = new Int32Array(1 << 16);
 
     const addGeometry = (geometryExpressID) => {
         const geometry = api.GetGeometry(modelID, geometryExpressID);
@@ -109,52 +204,90 @@ export function buildIfcGeo(api, modelID, source, onProgress) {
             const sy = (maxY - minY) / 65535;
             const sz = (maxZ - minZ) / 65535;
 
-            gFloats.reserve(6);
-            gFloats.push(minX); gFloats.push(minY); gFloats.push(minZ);
-            gFloats.push(sx); gFloats.push(sy); gFloats.push(sz);
+            // Quantiza e funde vértices idênticos (posição + normal).
+            let size = 64;
+            while (size < vertexCount * 2) size *= 2;
+            if (size > table.length) table = new Int32Array(size);
+            table.fill(-1, 0, size);
+            const mask = size - 1;
 
             const vertexOffset = positions.length / 3;
             positions.reserve(vertexCount * 3);
             normals.reserve(vertexCount * 3);
             const P = positions.data;
             const N = normals.data;
-            let p = positions.length;
-            const q = (value, min, step) => (step > 0 ? Math.round((value - min) / step) : 0);
-            const n8 = (value) => Math.max(-127, Math.min(127, Math.round(value * 127)));
+            const base = positions.length;
+            const remap = new Uint32Array(vertexCount);
+            let unique = 0;
+
             for (let k = 0; k < vertexCount; k++) {
                 const o = k * 6;
-                P[p] = q(v[o], minX, sx);
-                P[p + 1] = q(v[o + 1], minY, sy);
-                P[p + 2] = q(v[o + 2], minZ, sz);
-                N[p] = n8(v[o + 3]);
-                N[p + 1] = n8(v[o + 4]);
-                N[p + 2] = n8(v[o + 5]);
-                p += 3;
-            }
-            positions.length = p;
-            normals.length = p;
+                const qx = sx > 0 ? Math.round((v[o] - minX) / sx) : 0;
+                const qy = sy > 0 ? Math.round((v[o + 1] - minY) / sy) : 0;
+                const qz = sz > 0 ? Math.round((v[o + 2] - minZ) / sz) : 0;
+                const nx = Math.max(-127, Math.min(127, Math.round(v[o + 3] * 127)));
+                const ny = Math.max(-127, Math.min(127, Math.round(v[o + 4] * 127)));
+                const nz = Math.max(-127, Math.min(127, Math.round(v[o + 5] * 127)));
 
-            const wide = vertexCount > 65535 ? 1 : 0;
+                let h = Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791) ^
+                    Math.imul(nx + 128, 2654435761) ^ Math.imul(ny + 128, 40503) ^ Math.imul(nz + 128, 9973);
+                h = (h ^ (h >>> 15)) & mask;
+
+                let slot = table[h];
+                while (slot !== -1) {
+                    const p = base + slot * 3;
+                    if (P[p] === qx && P[p + 1] === qy && P[p + 2] === qz &&
+                        N[p] === nx && N[p + 1] === ny && N[p + 2] === nz) break;
+                    h = (h + 1) & mask;
+                    slot = table[h];
+                }
+                if (slot === -1) {
+                    slot = unique++;
+                    table[h] = slot;
+                    const p = base + slot * 3;
+                    P[p] = qx; P[p + 1] = qy; P[p + 2] = qz;
+                    N[p] = nx; N[p + 1] = ny; N[p + 2] = nz;
+                }
+                remap[k] = slot;
+            }
+            positions.length = base + unique * 3;
+            normals.length = base + unique * 3;
+
+            // Índices remapeados, sem triângulos degenerados.
+            const wide = unique > 65535 ? 1 : 0;
             const target = wide ? indices32 : indices16;
             const indexOffset = target.length;
             target.reserve(ix.length);
-            for (let k = 0; k < ix.length; k++) target.data[indexOffset + k] = ix[k];
-            target.length = indexOffset + ix.length;
+            let w = indexOffset;
+            for (let k = 0; k + 2 < ix.length; k += 3) {
+                const a = remap[ix[k]], b = remap[ix[k + 1]], c = remap[ix[k + 2]];
+                if (a === b || b === c || a === c) continue;
+                target.data[w] = a; target.data[w + 1] = b; target.data[w + 2] = c;
+                w += 3;
+            }
+            target.length = w;
+            if (w === indexOffset) {
+                positions.length = base;
+                normals.length = base;
+                return -1;
+            }
 
+            gFloats.reserve(6);
+            gFloats.push(minX); gFloats.push(minY); gFloats.push(minZ);
+            gFloats.push(sx); gFloats.push(sy); gFloats.push(sz);
             gInts.reserve(5);
-            gInts.push(vertexCount); gInts.push(ix.length); gInts.push(vertexOffset);
+            gInts.push(unique); gInts.push(w - indexOffset); gInts.push(vertexOffset);
             gInts.push(indexOffset); gInts.push(wide);
 
-            vertexTotal += vertexCount;
+            vertexTotal += unique;
+            vertexBeforeWeld += vertexCount;
             return geometryCount++;
         } finally {
             geometry.delete();
         }
     };
 
-    if (onProgress) onProgress("Gerando geometria...");
-
-    api.StreamAllMeshes(modelID, (mesh) => {
+    const onMesh = (mesh) => {
         const expressID = mesh.expressID;
         const placed = mesh.geometries;
         const count = placed.size();
@@ -173,32 +306,67 @@ export function buildIfcGeo(api, modelID, source, onProgress) {
                 elementIndex.set(expressID, ei);
                 expressIds.push(expressID);
             }
-
             const t = pg.flatTransformation;
-            pRot.reserve(9);
-            pRot.push(t[0]); pRot.push(t[1]); pRot.push(t[2]);
-            pRot.push(t[4]); pRot.push(t[5]); pRot.push(t[6]);
-            pRot.push(t[8]); pRot.push(t[9]); pRot.push(t[10]);
-            pTrans.reserve(3);
-            pTrans.push(t[12]); pTrans.push(t[13]); pTrans.push(t[14]);
-
             const c = pg.color;
             const c8 = (value) => Math.max(0, Math.min(255, Math.round(value * 255)));
             const rgba = (c8(c.x) | (c8(c.y) << 8) | (c8(c.z) << 16) | (c8(c.w) << 24)) >>> 0;
-            pInts.reserve(3);
-            pInts.push(gi); pInts.push(ei); pInts.push(rgba);
-
+            instances.push([gi, ei, rgba, t[0], t[1], t[2], t[4], t[5], t[6], t[8], t[9], t[10], t[12], t[13], t[14]]);
             triangleInstances += gInts.data[gi * 5 + 1] / 3;
         }
-    });
+    };
 
-    if (onProgress) onProgress("Lendo propriedades de " + expressIds.length + " elementos...");
+    const typeNameOf = (code) => {
+        try { return String(api.GetNameFromTypeCode(code) || "").toUpperCase(); } catch (e) { return ""; }
+    };
+
+    if (onProgress) onProgress("Gerando geometria...");
+
+    // Caminho rápido: só tessela os tipos desejados (armaduras etc. nem são processadas).
+    let streamed = false;
+    if (typeof api.StreamAllMeshesWithTypes === "function" && typeof api.GetAllTypesOfModel === "function") {
+        try {
+            const all = api.GetAllTypesOfModel(modelID) || [];
+            const wanted = [];
+            for (const t of all) {
+                const name = String(t.typeName || typeNameOf(t.typeID)).toUpperCase();
+                const isElement = typeof api.IsIfcElement === "function" ? api.IsIfcElement(t.typeID) : true;
+                if (!isElement) continue;
+                if (excluded.has(name)) { skippedByType++; continue; }
+                wanted.push(t.typeID);
+            }
+            if (wanted.length > 0) {
+                api.StreamAllMeshesWithTypes(modelID, wanted, onMesh);
+                streamed = expressIds.length > 0;
+            }
+        } catch (error) {
+            streamed = false;
+        }
+    }
+    // Reserva: percorre tudo e descarta os tipos excluídos depois.
+    if (!streamed) {
+        api.StreamAllMeshes(modelID, (mesh) => {
+            let name = "";
+            try { name = typeNameOf(api.GetLineType(modelID, mesh.expressID)); } catch (e) { name = ""; }
+            if (excluded.has(name)) return;
+            onMesh(mesh);
+        });
+    }
+
+    if (onProgress) onProgress("Lendo pavimentos e propriedades de " + expressIds.length + " elementos...");
+
+    let storeyInfo = { storeys: [], storeyOf: () => -1 };
+    try {
+        storeyInfo = readStoreys(api, modelID, options.codes);
+    } catch (error) {
+        storeyInfo = { storeys: [], storeyOf: () => -1 };
+    }
 
     const types = [];
     const typeLookup = new Map();
     const typeIndex = [];
     const globalId = [];
     const name = [];
+    const storeyIndex = [];
     for (const id of expressIds) {
         let line = null;
         try {
@@ -208,18 +376,25 @@ export function buildIfcGeo(api, modelID, source, onProgress) {
         }
         globalId.push(fieldValue(line, "GlobalId"));
         name.push(decodeIfcString(fieldValue(line, "Name")));
-        let typeName = "";
-        try {
-            if (line && typeof api.GetNameFromTypeCode === "function") typeName = api.GetNameFromTypeCode(line.type) || "";
-        } catch (error) {
-            typeName = "";
-        }
+        const typeName = line ? typeNameOf(line.type) : "";
         if (!typeLookup.has(typeName)) {
             typeLookup.set(typeName, types.length);
             types.push(typeName);
         }
         typeIndex.push(typeLookup.get(typeName));
+        storeyIndex.push(storeyInfo.storeyOf(id));
     }
+
+    // Instâncias do mesmo elemento ficam contíguas: menos trechos no visual.
+    instances.sort((a, b) => a[1] - b[1]);
+    const pRot = new Float32Array(instances.length * 9);
+    const pTrans = new Float64Array(instances.length * 3);
+    const pInts = new Uint32Array(instances.length * 3);
+    instances.forEach((it, i) => {
+        pInts[i * 3] = it[0]; pInts[i * 3 + 1] = it[1]; pInts[i * 3 + 2] = it[2];
+        for (let k = 0; k < 9; k++) pRot[i * 9 + k] = it[3 + k];
+        pTrans[i * 3] = it[12]; pTrans[i * 3 + 1] = it[13]; pTrans[i * 3 + 2] = it[14];
+    });
 
     // ---- Serialização ----
     const sections = [
@@ -229,34 +404,42 @@ export function buildIfcGeo(api, modelID, source, onProgress) {
         ["normals", normals.view()],
         ["indices16", indices16.view()],
         ["indices32", indices32.view()],
-        ["pRot", pRot.view()],
-        ["pTrans", pTrans.view()],
-        ["pInts", pInts.view()]
+        ["pRot", pRot],
+        ["pTrans", pTrans],
+        ["pInts", pInts]
     ];
 
     const align8 = (n) => (n + 7) & ~7;
-    const table = {};
+    const sectionTable = {};
     let binaryLength = 0;
     for (const [key, array] of sections) {
         binaryLength = align8(binaryLength);
-        table[key] = [binaryLength, array.length];
+        sectionTable[key] = [binaryLength, array.length];
         binaryLength += array.byteLength;
     }
+
+    const counts = {
+        geometries: geometryCount,
+        instances: instances.length,
+        elements: expressIds.length,
+        vertices: vertexTotal,
+        verticesBeforeWeld: vertexBeforeWeld,
+        triangles: Math.round(triangleInstances),
+        storeys: storeyInfo.storeys.length,
+        excludedTypes: skippedByType
+    };
 
     const header = {
         format: "ifcgeo",
         version: IFCGEO_VERSION,
         source,
         created: new Date().toISOString(),
-        counts: {
-            geometries: geometryCount,
-            instances: pInts.length / 3,
-            elements: expressIds.length,
-            vertices: vertexTotal,
-            triangles: Math.round(triangleInstances)
-        },
-        sections: table,
-        meta: { expressId: expressIds, globalId, name, types, typeIndex }
+        counts,
+        sections: sectionTable,
+        meta: {
+            expressId: expressIds, globalId, name, types, typeIndex,
+            storeys: storeyInfo.storeys, storeyIndex
+        }
     };
 
     const json = new TextEncoder().encode(JSON.stringify(header));
@@ -268,9 +451,8 @@ export function buildIfcGeo(api, modelID, source, onProgress) {
     view.setUint32(8, json.length, true);
     out.set(json, 12);
     for (const [key, array] of sections) {
-        const offset = binaryStart + table[key][0];
-        out.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), offset);
+        out.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), binaryStart + sectionTable[key][0]);
     }
 
-    return { bytes: out, counts: header.counts };
+    return { bytes: out, counts };
 }

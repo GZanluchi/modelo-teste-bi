@@ -135,6 +135,7 @@ interface ElementInfo {
     globalId: string;
     type: string;
     name: string;
+    storey: string;
 }
 
 interface LoadedModel {
@@ -1333,13 +1334,17 @@ export class Visual implements IVisual {
         }
 
         const info = new Map<string, ElementInfo>();
+        const storeys: any[] = Array.isArray(meta.storeys) ? meta.storeys : [];
+        const storeyIndex: number[] = Array.isArray(meta.storeyIndex) ? meta.storeyIndex : [];
         for (let i = 0; i < meta.expressId.length; i++) {
             const expressId = meta.expressId[i];
+            const s = storeyIndex[i] >= 0 ? storeys[storeyIndex[i]] : null;
             info.set(modelKey + "#" + expressId, {
                 expressId,
                 globalId: meta.globalId[i] || "",
                 type: meta.types[meta.typeIndex[i]] || "",
-                name: meta.name[i] || ""
+                name: meta.name[i] || "",
+                storey: s && s.name ? String(s.name) : ""
             });
         }
         return { batches, info };
@@ -1889,6 +1894,7 @@ export class Visual implements IVisual {
             ["Modelo", model.label],
             ["Tipo IFC", typeName],
             ["Nome", embedded ? embedded.name : field("Name")],
+            ["Pavimento", embedded ? embedded.storey : ""],
             ["Tipo", field("ObjectType")],
             ["Tag", field("Tag")],
             ["GlobalId", this.readGlobalId(model, key)],

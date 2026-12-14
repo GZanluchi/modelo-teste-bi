@@ -1,4 +1,4 @@
-# IFC Viewer 3D para Power BI — v1.2
+# IFC Viewer 3D para Power BI — v1.3
 
 Visual customizado que abre modelos IFC guardados no **SharePoint** dentro de relatórios Power BI, sem upload manual, com destaque por filtros e filtro cruzado por `GlobalId`.
 
@@ -39,6 +39,14 @@ Abrir um IFC exige ler todo o texto STEP e gerar os triângulos, o que leva de s
 * **Posições quantizadas em 16 bits por geometria**: erro de até metade de (tamanho da peça ÷ 65.535). Uma peça de 70 m fica com erro de cerca de 0,5 mm.
 * **Translações em precisão dupla**: coordenadas georreferenciadas não tremem.
 * **Metadados embutidos** (GlobalId, tipo IFC, nome): o destaque e o painel de informações não dependem do web-ifc.
+
+Conversor v1.3:
+
+* **Exclusão antes da tesselação** (`StreamAllMeshesWithTypes`): armaduras e mobiliário (opções na página), aberturas e elementos virtuais nem chegam a ser processados.
+* **Fusão de vértices** iguais (posição + normal) e remoção de triângulos degenerados após a quantização.
+* **Pavimento de cada peça**, por `IfcRelContainedInSpatialStructure` e `IfcRelAggregates` (peça → conjunto, peça → ambiente → pavimento). Fica em `meta.storeys` / `meta.storeyIndex`, aparece no painel de informações do visual e na consulta `03b_ElementosIFC_de_ifcgeo.pq` (colunas Pavimento, CotaPavimento e OrdemPavimento).
+* **Conversões em segundo plano** (Web Worker), duas em paralelo quando a máquina tem memória e núcleos suficientes. Se o navegador não permitir, a conversão roda na própria página.
+* Qualidade das curvas selecionável (8, 12 ou 16 segmentos).
 
 Fluxo:
 

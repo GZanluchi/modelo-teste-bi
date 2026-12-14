@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Conversor IFC para ifcgeo</title>
-<meta name="claude:search" content="Ferramenta local que converte arquivos IFC em arquivos .ifcgeo, uma geometria pré-processada para abrir rápido no IFC Viewer 3D do Power BI. Arraste os IFC, acompanhe o progresso de cada arquivo e baixe o resultado.">
+<meta name="claude:search" content="Ferramenta local que converte arquivos IFC em arquivos .ifcgeo, uma geometria pré-processada para abrir rápido no IFC Viewer 3D do Power BI. Arraste os IFC, escolha o que excluir, acompanhe o progresso de cada arquivo e baixe o resultado.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -12,8 +12,8 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1{font:600 clamp(32px,5vw,48px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 10px}
-button{font:inherit;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
-button:focus-visible,.drop:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button,select{font:inherit;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 button:disabled{opacity:.45;cursor:default}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -21,23 +21,25 @@ button:disabled{opacity:.45;cursor:default}
 <body>
 <style>
 main{max-width:1100px;margin:0 auto;padding:clamp(24px,4vw,56px) max(4vw,16px)}
-.lead{color:var(--mute);max-width:62ch;margin:0 0 24px}
+.lead{color:var(--mute);max-width:64ch;margin:0 0 24px}
 .grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px}
 @media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
-.drop{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;min-height:260px;border:2px dashed var(--line);border-radius:14px;background:var(--panel);text-align:center;padding:24px;cursor:pointer}
+.drop{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;min-height:280px;border:2px dashed var(--line);border-radius:14px;background:var(--panel);text-align:center;padding:24px;cursor:pointer}
 .drop.over{border-color:var(--accent)}
 .drop b{font:600 22px/1.2 "Inter Tight",Inter,sans-serif}
 .drop span{color:var(--mute)}
-.side{background:var(--panel);border-radius:14px;padding:20px}
-.side h2{font-size:17px;margin:0 0 8px}
-.side ol{margin:0;padding-left:20px;color:var(--mute)}
-.side li{margin:4px 0}
-#engine{margin-top:12px;font-size:14px;color:var(--mute)}
+.side{background:var(--panel);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:14px}
+.side h2{font-size:17px;margin:0}
+.opt{display:flex;gap:10px;align-items:flex-start}
+.opt input{width:20px;height:20px;margin-top:3px;accent-color:var(--accent)}
+.opt small{display:block;color:var(--mute);font-size:13px}
+.side label.sel{display:flex;flex-direction:column;gap:4px;font-size:15px}
+#engine{font-size:14px;color:var(--mute)}
 #engine.err{color:var(--accent)}
 </style>
 <main>
   <h1>Conversor IFC → .ifcgeo</h1>
-  <p class="lead">Gera a versão otimizada dos modelos para o IFC Viewer 3D. O visual abre o .ifcgeo sem processar o IFC. O processamento acontece neste computador: nenhum arquivo sai daqui.</p>
+  <p class="lead">Gera a versão otimizada dos modelos para o IFC Viewer 3D, com o pavimento de cada peça. Tudo é processado neste computador: nenhum arquivo sai daqui. Salve cada .ifcgeo na pasta do SharePoint com o mesmo nome do IFC.</p>
 
   <div class="grid">
     <label class="drop" id="drop" tabindex="0">
@@ -46,13 +48,16 @@ main{max-width:1100px;margin:0 auto;padding:clamp(24px,4vw,56px) max(4vw,16px)}
       <span>ou clique para escolher (pode selecionar vários)</span>
     </label>
     <div class="side">
-      <h2>Depois de converter</h2>
-      <ol>
-        <li>Baixe o .ifcgeo de cada modelo.</li>
-        <li>Salve na mesma pasta do SharePoint do IFC, com o mesmo nome (ex.: Obra X.ifc e Obra X.ifcgeo).</li>
-        <li>Atualize o relatório: o Power Query passa a usar o .ifcgeo.</li>
-        <li>Ao revisar um IFC, converta de novo. Se o IFC for mais novo que o .ifcgeo, o relatório volta a usar o IFC até você converter.</li>
-      </ol>
+      <h2>Opções</h2>
+      <label class="opt"><input type="checkbox" id="optRebar" checked><span>Excluir armaduras<small>Barras, telas e cabos: não são processados.</small></span></label>
+      <label class="opt"><input type="checkbox" id="optFurniture" checked><span>Excluir mobiliário<small>Móveis e mobiliário de sistema.</small></span></label>
+      <label class="sel">Qualidade das curvas
+        <select id="optCurves">
+          <option value="8">Leve (8 segmentos)</option>
+          <option value="12" selected>Padrão (12 segmentos)</option>
+          <option value="16">Alta (16 segmentos)</option>
+        </select>
+      </label>
       <div id="engine">Carregando o motor IFC…</div>
     </div>
   </div>
@@ -62,7 +67,7 @@ main{max-width:1100px;margin:0 auto;padding:clamp(24px,4vw,56px) max(4vw,16px)}
 .list{max-width:1100px;margin:0 auto;padding:0 max(4vw,16px) 56px}
 .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
 .bar h2{margin:0;font-size:18px}
-.row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.2fr) auto;gap:12px;align-items:center;background:var(--panel);border-radius:10px;padding:12px 16px;margin-bottom:8px}
+.row{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1.6fr) auto;gap:12px;align-items:center;background:var(--panel);border-radius:10px;padding:12px 16px;margin-bottom:8px}
 @media(max-width:600px){.row{grid-template-columns:minmax(0,1fr)}}
 .name{font-weight:600;overflow-wrap:anywhere}
 .state{font-size:14px;color:var(--mute)}
@@ -70,6 +75,7 @@ main{max-width:1100px;margin:0 auto;padding:clamp(24px,4vw,56px) max(4vw,16px)}
 .state.err{color:var(--accent)}
 .meter{height:6px;background:var(--line);border-radius:3px;margin-top:6px;overflow:hidden}
 .meter i{display:block;height:100%;width:0;background:var(--accent)}
+.state.ok~* .meter i,.row.done .meter i{background:var(--ok)}
 .empty{color:var(--mute);font-size:15px}
 </style>
 <section class="list">
@@ -80,7 +86,7 @@ main{max-width:1100px;margin:0 auto;padding:clamp(24px,4vw,56px) max(4vw,16px)}
   <div id="rows"><p class="empty">Nenhum arquivo ainda.</p></div>
 </section>
 
-<script type="module">
+<script type="text/plain" id="writer-src">
 /*
  * Gravador do formato IFCGEO v1 (geometria pré-processada para o IFC Viewer 3D).
  *
@@ -100,9 +106,23 @@ main{max-width:1100px;margin:0 auto;padding:clamp(24px,4vw,56px) max(4vw,16px)}
  *   pRot     f32 x9 por instância (colunas 0-2 da matriz)
  *   pTrans   f64 x3 por instância (translação absoluta)
  *   pInts    u32 x3 por instância: geometria, elemento, cor RGBA
+ *
+ * Metadados (JSON "meta"): expressId[], globalId[], name[], types[], typeIndex[],
+ *   storeys[{name, elevation, globalId}], storeyIndex[] (-1 = sem pavimento).
+ *   Campos novos são opcionais: leitores antigos os ignoram.
  */
 
-const IFCGEO_VERSION = 1;
+export const IFCGEO_VERSION = 1;
+
+/** Categorias que o conversor pode deixar de fora (nomes de entidade IFC). */
+export const EXCLUDE_GROUPS = {
+    reinforcement: ["IFCREINFORCINGBAR", "IFCREINFORCINGMESH", "IFCREINFORCINGELEMENT",
+        "IFCTENDON", "IFCTENDONANCHOR", "IFCTENDONCONDUIT"],
+    furniture: ["IFCFURNISHINGELEMENT", "IFCFURNITURE", "IFCSYSTEMFURNITUREELEMENT"]
+};
+
+/** Nunca desenhados: vazios de abertura e elementos virtuais. */
+const ALWAYS_EXCLUDED = ["IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE", "IFCVIRTUALELEMENT"];
 
 class Grow {
     constructor(Type, capacity = 1 << 14) {
@@ -134,7 +154,22 @@ function fieldValue(line, name) {
     return raw === null || raw === undefined ? "" : String(raw);
 }
 
-function decodeIfcString(value) {
+function refValue(ref) {
+    if (ref === null || ref === undefined) return -1;
+    if (typeof ref === "number") return ref;
+    return ref.value !== undefined ? Number(ref.value) : -1;
+}
+
+function vectorToArray(vector) {
+    if (!vector) return [];
+    if (Array.isArray(vector)) return vector;
+    const out = [];
+    const n = typeof vector.size === "function" ? vector.size() : 0;
+    for (let i = 0; i < n; i++) out.push(vector.get(i));
+    return out;
+}
+
+export function decodeIfcString(value) {
     if (!value) return "";
     return value
         .replace(/\\X2\\([0-9A-F]+)\\X0\\/gi, (_m, hex) => {
@@ -146,13 +181,76 @@ function decodeIfcString(value) {
 }
 
 /**
+ * Pavimento de cada elemento: segue IfcRelContainedInSpatialStructure e
+ * IfcRelAggregates (peça → conjunto, elemento → ambiente) até um IfcBuildingStorey.
+ */
+export function readStoreys(api, modelID, codes) {
+    const result = { storeys: [], byExpressId: new Map(), storeyOf: () => -1 };
+    if (!codes || !codes.IFCBUILDINGSTOREY) return result;
+
+    const storeyIds = vectorToArray(api.GetLineIDsWithType(modelID, codes.IFCBUILDINGSTOREY));
+    if (storeyIds.length === 0) return result;
+
+    const storeys = storeyIds.map((id) => {
+        let line = null;
+        try { line = api.GetLine(modelID, id, false); } catch (e) { line = null; }
+        const elevation = Number(fieldValue(line, "Elevation"));
+        return {
+            id,
+            name: decodeIfcString(fieldValue(line, "Name")) || decodeIfcString(fieldValue(line, "LongName")) || ("Pavimento #" + id),
+            elevation: Number.isFinite(elevation) ? elevation : null,
+            globalId: fieldValue(line, "GlobalId")
+        };
+    });
+    storeys.sort((a, b) => (a.elevation ?? 0) - (b.elevation ?? 0));
+    const storeyIndex = new Map(storeys.map((s, i) => [s.id, i]));
+
+    const container = new Map();
+    const readRelations = (code, from, to) => {
+        if (!code) return;
+        for (const relId of vectorToArray(api.GetLineIDsWithType(modelID, code))) {
+            let rel = null;
+            try { rel = api.GetLine(modelID, relId, false); } catch (e) { rel = null; }
+            if (!rel) continue;
+            const parent = refValue(rel[from]);
+            const children = Array.isArray(rel[to]) ? rel[to] : [];
+            for (const child of children) {
+                const childId = refValue(child);
+                if (childId >= 0 && !container.has(childId)) container.set(childId, parent);
+            }
+        }
+    };
+    readRelations(codes.IFCRELCONTAINEDINSPATIALSTRUCTURE, "RelatingStructure", "RelatedElements");
+    readRelations(codes.IFCRELAGGREGATES, "RelatingObject", "RelatedObjects");
+
+    const cache = new Map();
+    const storeyOf = (id) => {
+        if (cache.has(id)) return cache.get(id);
+        let current = id;
+        let found = -1;
+        for (let depth = 0; depth < 16 && current >= 0; depth++) {
+            if (storeyIndex.has(current)) { found = storeyIndex.get(current); break; }
+            current = container.has(current) ? container.get(current) : -1;
+        }
+        cache.set(id, found);
+        return found;
+    };
+
+    result.storeys = storeys.map((s) => ({ name: s.name, elevation: s.elevation, globalId: s.globalId }));
+    result.storeyOf = storeyOf;
+    return result;
+}
+
+/**
  * Converte um modelo aberto no web-ifc para bytes IFCGEO (sem compressão).
  * @param api      instância de IfcAPI já inicializada
  * @param modelID  id retornado por OpenModel
  * @param source   nome do arquivo de origem
  * @param onProgress (opcional) callback(texto)
+ * @param options  { exclude: string[] (nomes IFC), codes: constantes do web-ifc }
  */
-function buildIfcGeo(api, modelID, source, onProgress) {
+export function buildIfcGeo(api, modelID, source, onProgress, options = {}) {
+    const excluded = new Set(ALWAYS_EXCLUDED.concat(options.exclude || []).map((s) => s.toUpperCase()));
     const geomIndex = new Map();
     const elementIndex = new Map();
     const expressIds = [];
@@ -163,13 +261,16 @@ function buildIfcGeo(api, modelID, source, onProgress) {
     const normals = new Grow(Int8Array, 1 << 18);
     const indices16 = new Grow(Uint16Array, 1 << 18);
     const indices32 = new Grow(Uint32Array);
-    const pRot = new Grow(Float32Array);
-    const pTrans = new Grow(Float64Array);
-    const pInts = new Grow(Uint32Array);
+    const instances = []; // [gi, ei, rgba, r0..r8, tx, ty, tz]
 
     let geometryCount = 0;
     let vertexTotal = 0;
+    let vertexBeforeWeld = 0;
     let triangleInstances = 0;
+    let skippedByType = 0;
+
+    // Tabela de fusão de vértices (reaproveitada entre geometrias).
+    let table = new Int32Array(1 << 16);
 
     const addGeometry = (geometryExpressID) => {
         const geometry = api.GetGeometry(modelID, geometryExpressID);
@@ -192,52 +293,90 @@ function buildIfcGeo(api, modelID, source, onProgress) {
             const sy = (maxY - minY) / 65535;
             const sz = (maxZ - minZ) / 65535;
 
-            gFloats.reserve(6);
-            gFloats.push(minX); gFloats.push(minY); gFloats.push(minZ);
-            gFloats.push(sx); gFloats.push(sy); gFloats.push(sz);
+            // Quantiza e funde vértices idênticos (posição + normal).
+            let size = 64;
+            while (size < vertexCount * 2) size *= 2;
+            if (size > table.length) table = new Int32Array(size);
+            table.fill(-1, 0, size);
+            const mask = size - 1;
 
             const vertexOffset = positions.length / 3;
             positions.reserve(vertexCount * 3);
             normals.reserve(vertexCount * 3);
             const P = positions.data;
             const N = normals.data;
-            let p = positions.length;
-            const q = (value, min, step) => (step > 0 ? Math.round((value - min) / step) : 0);
-            const n8 = (value) => Math.max(-127, Math.min(127, Math.round(value * 127)));
+            const base = positions.length;
+            const remap = new Uint32Array(vertexCount);
+            let unique = 0;
+
             for (let k = 0; k < vertexCount; k++) {
                 const o = k * 6;
-                P[p] = q(v[o], minX, sx);
-                P[p + 1] = q(v[o + 1], minY, sy);
-                P[p + 2] = q(v[o + 2], minZ, sz);
-                N[p] = n8(v[o + 3]);
-                N[p + 1] = n8(v[o + 4]);
-                N[p + 2] = n8(v[o + 5]);
-                p += 3;
-            }
-            positions.length = p;
-            normals.length = p;
+                const qx = sx > 0 ? Math.round((v[o] - minX) / sx) : 0;
+                const qy = sy > 0 ? Math.round((v[o + 1] - minY) / sy) : 0;
+                const qz = sz > 0 ? Math.round((v[o + 2] - minZ) / sz) : 0;
+                const nx = Math.max(-127, Math.min(127, Math.round(v[o + 3] * 127)));
+                const ny = Math.max(-127, Math.min(127, Math.round(v[o + 4] * 127)));
+                const nz = Math.max(-127, Math.min(127, Math.round(v[o + 5] * 127)));
 
-            const wide = vertexCount > 65535 ? 1 : 0;
+                let h = Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791) ^
+                    Math.imul(nx + 128, 2654435761) ^ Math.imul(ny + 128, 40503) ^ Math.imul(nz + 128, 9973);
+                h = (h ^ (h >>> 15)) & mask;
+
+                let slot = table[h];
+                while (slot !== -1) {
+                    const p = base + slot * 3;
+                    if (P[p] === qx && P[p + 1] === qy && P[p + 2] === qz &&
+                        N[p] === nx && N[p + 1] === ny && N[p + 2] === nz) break;
+                    h = (h + 1) & mask;
+                    slot = table[h];
+                }
+                if (slot === -1) {
+                    slot = unique++;
+                    table[h] = slot;
+                    const p = base + slot * 3;
+                    P[p] = qx; P[p + 1] = qy; P[p + 2] = qz;
+                    N[p] = nx; N[p + 1] = ny; N[p + 2] = nz;
+                }
+                remap[k] = slot;
+            }
+            positions.length = base + unique * 3;
+            normals.length = base + unique * 3;
+
+            // Índices remapeados, sem triângulos degenerados.
+            const wide = unique > 65535 ? 1 : 0;
             const target = wide ? indices32 : indices16;
             const indexOffset = target.length;
             target.reserve(ix.length);
-            for (let k = 0; k < ix.length; k++) target.data[indexOffset + k] = ix[k];
-            target.length = indexOffset + ix.length;
+            let w = indexOffset;
+            for (let k = 0; k + 2 < ix.length; k += 3) {
+                const a = remap[ix[k]], b = remap[ix[k + 1]], c = remap[ix[k + 2]];
+                if (a === b || b === c || a === c) continue;
+                target.data[w] = a; target.data[w + 1] = b; target.data[w + 2] = c;
+                w += 3;
+            }
+            target.length = w;
+            if (w === indexOffset) {
+                positions.length = base;
+                normals.length = base;
+                return -1;
+            }
 
+            gFloats.reserve(6);
+            gFloats.push(minX); gFloats.push(minY); gFloats.push(minZ);
+            gFloats.push(sx); gFloats.push(sy); gFloats.push(sz);
             gInts.reserve(5);
-            gInts.push(vertexCount); gInts.push(ix.length); gInts.push(vertexOffset);
+            gInts.push(unique); gInts.push(w - indexOffset); gInts.push(vertexOffset);
             gInts.push(indexOffset); gInts.push(wide);
 
-            vertexTotal += vertexCount;
+            vertexTotal += unique;
+            vertexBeforeWeld += vertexCount;
             return geometryCount++;
         } finally {
             geometry.delete();
         }
     };
 
-    if (onProgress) onProgress("Gerando geometria...");
-
-    api.StreamAllMeshes(modelID, (mesh) => {
+    const onMesh = (mesh) => {
         const expressID = mesh.expressID;
         const placed = mesh.geometries;
         const count = placed.size();
@@ -256,32 +395,67 @@ function buildIfcGeo(api, modelID, source, onProgress) {
                 elementIndex.set(expressID, ei);
                 expressIds.push(expressID);
             }
-
             const t = pg.flatTransformation;
-            pRot.reserve(9);
-            pRot.push(t[0]); pRot.push(t[1]); pRot.push(t[2]);
-            pRot.push(t[4]); pRot.push(t[5]); pRot.push(t[6]);
-            pRot.push(t[8]); pRot.push(t[9]); pRot.push(t[10]);
-            pTrans.reserve(3);
-            pTrans.push(t[12]); pTrans.push(t[13]); pTrans.push(t[14]);
-
             const c = pg.color;
             const c8 = (value) => Math.max(0, Math.min(255, Math.round(value * 255)));
             const rgba = (c8(c.x) | (c8(c.y) << 8) | (c8(c.z) << 16) | (c8(c.w) << 24)) >>> 0;
-            pInts.reserve(3);
-            pInts.push(gi); pInts.push(ei); pInts.push(rgba);
-
+            instances.push([gi, ei, rgba, t[0], t[1], t[2], t[4], t[5], t[6], t[8], t[9], t[10], t[12], t[13], t[14]]);
             triangleInstances += gInts.data[gi * 5 + 1] / 3;
         }
-    });
+    };
 
-    if (onProgress) onProgress("Lendo propriedades de " + expressIds.length + " elementos...");
+    const typeNameOf = (code) => {
+        try { return String(api.GetNameFromTypeCode(code) || "").toUpperCase(); } catch (e) { return ""; }
+    };
+
+    if (onProgress) onProgress("Gerando geometria...");
+
+    // Caminho rápido: só tessela os tipos desejados (armaduras etc. nem são processadas).
+    let streamed = false;
+    if (typeof api.StreamAllMeshesWithTypes === "function" && typeof api.GetAllTypesOfModel === "function") {
+        try {
+            const all = api.GetAllTypesOfModel(modelID) || [];
+            const wanted = [];
+            for (const t of all) {
+                const name = String(t.typeName || typeNameOf(t.typeID)).toUpperCase();
+                const isElement = typeof api.IsIfcElement === "function" ? api.IsIfcElement(t.typeID) : true;
+                if (!isElement) continue;
+                if (excluded.has(name)) { skippedByType++; continue; }
+                wanted.push(t.typeID);
+            }
+            if (wanted.length > 0) {
+                api.StreamAllMeshesWithTypes(modelID, wanted, onMesh);
+                streamed = expressIds.length > 0;
+            }
+        } catch (error) {
+            streamed = false;
+        }
+    }
+    // Reserva: percorre tudo e descarta os tipos excluídos depois.
+    if (!streamed) {
+        api.StreamAllMeshes(modelID, (mesh) => {
+            let name = "";
+            try { name = typeNameOf(api.GetLineType(modelID, mesh.expressID)); } catch (e) { name = ""; }
+            if (excluded.has(name)) return;
+            onMesh(mesh);
+        });
+    }
+
+    if (onProgress) onProgress("Lendo pavimentos e propriedades de " + expressIds.length + " elementos...");
+
+    let storeyInfo = { storeys: [], storeyOf: () => -1 };
+    try {
+        storeyInfo = readStoreys(api, modelID, options.codes);
+    } catch (error) {
+        storeyInfo = { storeys: [], storeyOf: () => -1 };
+    }
 
     const types = [];
     const typeLookup = new Map();
     const typeIndex = [];
     const globalId = [];
     const name = [];
+    const storeyIndex = [];
     for (const id of expressIds) {
         let line = null;
         try {
@@ -291,18 +465,25 @@ function buildIfcGeo(api, modelID, source, onProgress) {
         }
         globalId.push(fieldValue(line, "GlobalId"));
         name.push(decodeIfcString(fieldValue(line, "Name")));
-        let typeName = "";
-        try {
-            if (line && typeof api.GetNameFromTypeCode === "function") typeName = api.GetNameFromTypeCode(line.type) || "";
-        } catch (error) {
-            typeName = "";
-        }
+        const typeName = line ? typeNameOf(line.type) : "";
         if (!typeLookup.has(typeName)) {
             typeLookup.set(typeName, types.length);
             types.push(typeName);
         }
         typeIndex.push(typeLookup.get(typeName));
+        storeyIndex.push(storeyInfo.storeyOf(id));
     }
+
+    // Instâncias do mesmo elemento ficam contíguas: menos trechos no visual.
+    instances.sort((a, b) => a[1] - b[1]);
+    const pRot = new Float32Array(instances.length * 9);
+    const pTrans = new Float64Array(instances.length * 3);
+    const pInts = new Uint32Array(instances.length * 3);
+    instances.forEach((it, i) => {
+        pInts[i * 3] = it[0]; pInts[i * 3 + 1] = it[1]; pInts[i * 3 + 2] = it[2];
+        for (let k = 0; k < 9; k++) pRot[i * 9 + k] = it[3 + k];
+        pTrans[i * 3] = it[12]; pTrans[i * 3 + 1] = it[13]; pTrans[i * 3 + 2] = it[14];
+    });
 
     // ---- Serialização ----
     const sections = [
@@ -312,34 +493,42 @@ function buildIfcGeo(api, modelID, source, onProgress) {
         ["normals", normals.view()],
         ["indices16", indices16.view()],
         ["indices32", indices32.view()],
-        ["pRot", pRot.view()],
-        ["pTrans", pTrans.view()],
-        ["pInts", pInts.view()]
+        ["pRot", pRot],
+        ["pTrans", pTrans],
+        ["pInts", pInts]
     ];
 
     const align8 = (n) => (n + 7) & ~7;
-    const table = {};
+    const sectionTable = {};
     let binaryLength = 0;
     for (const [key, array] of sections) {
         binaryLength = align8(binaryLength);
-        table[key] = [binaryLength, array.length];
+        sectionTable[key] = [binaryLength, array.length];
         binaryLength += array.byteLength;
     }
+
+    const counts = {
+        geometries: geometryCount,
+        instances: instances.length,
+        elements: expressIds.length,
+        vertices: vertexTotal,
+        verticesBeforeWeld: vertexBeforeWeld,
+        triangles: Math.round(triangleInstances),
+        storeys: storeyInfo.storeys.length,
+        excludedTypes: skippedByType
+    };
 
     const header = {
         format: "ifcgeo",
         version: IFCGEO_VERSION,
         source,
         created: new Date().toISOString(),
-        counts: {
-            geometries: geometryCount,
-            instances: pInts.length / 3,
-            elements: expressIds.length,
-            vertices: vertexTotal,
-            triangles: Math.round(triangleInstances)
-        },
-        sections: table,
-        meta: { expressId: expressIds, globalId, name, types, typeIndex }
+        counts,
+        sections: sectionTable,
+        meta: {
+            expressId: expressIds, globalId, name, types, typeIndex,
+            storeys: storeyInfo.storeys, storeyIndex
+        }
     };
 
     const json = new TextEncoder().encode(JSON.stringify(header));
@@ -351,59 +540,190 @@ function buildIfcGeo(api, modelID, source, onProgress) {
     view.setUint32(8, json.length, true);
     out.set(json, 12);
     for (const [key, array] of sections) {
-        const offset = binaryStart + table[key][0];
-        out.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), offset);
+        out.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), binaryStart + sectionTable[key][0]);
     }
 
-    return { bytes: out, counts: header.counts };
+    return { bytes: out, counts };
 }
 
+</script>
 
+<script type="text/plain" id="runner-src">
+export async function runConversion(api, mod, source, name, options, progress) {
+  progress("Abrindo IFC…", 20);
+  const id = api.OpenModel(source, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: options.circleSegments });
+  try {
+    progress("Gerando geometria…", 40);
+    const exclude = [].concat(options.reinforcement ? EXCLUDE_GROUPS.reinforcement : [], options.furniture ? EXCLUDE_GROUPS.furniture : []);
+    const code = (n) => (mod && mod[n] !== undefined ? mod[n] : (typeof api.GetTypeCodeFromName === "function" ? api.GetTypeCodeFromName(n) : undefined));
+    const codes = {
+      IFCBUILDINGSTOREY: code("IFCBUILDINGSTOREY"),
+      IFCRELCONTAINEDINSPATIALSTRUCTURE: code("IFCRELCONTAINEDINSPATIALSTRUCTURE"),
+      IFCRELAGGREGATES: code("IFCRELAGGREGATES")
+    };
+    const result = buildIfcGeo(api, id, name, (text) => progress(text, 70), { exclude, codes });
+    progress("Compactando…", 90);
+    const stream = new Blob([result.bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+    const gz = await new Response(stream).arrayBuffer();
+    return { gz, counts: result.counts };
+  } finally {
+    api.CloseModel(id);
+  }
+}
+
+export async function loadEngine(cdn) {
+  let mod = null;
+  try { mod = await import(cdn + "web-ifc-api.js"); } catch (e) { mod = null; }
+  if (!mod || !mod.IfcAPI) mod = await import(cdn + "+esm");
+  const api = new mod.IfcAPI();
+  api.SetWasmPath(cdn, true);
+  await api.Init(undefined, true);
+  return { api, mod };
+}
+</script>
+
+<script type="text/plain" id="worker-src">
+let engine = null;
+self.onmessage = async (ev) => {
+  const msg = ev.data;
+  try {
+    if (msg.cmd === "init") {
+      engine = await loadEngine(msg.cdn);
+      self.postMessage({ cmd: "ready" });
+      return;
+    }
+    if (msg.cmd === "convert") {
+      const out = await runConversion(engine.api, engine.mod, new Uint8Array(msg.buffer), msg.name, msg.options,
+        (text, pct) => self.postMessage({ cmd: "progress", id: msg.id, text, pct }));
+      self.postMessage({ cmd: "done", id: msg.id, gz: out.gz, counts: out.counts }, [out.gz]);
+    }
+  } catch (e) {
+    self.postMessage({ cmd: msg.cmd === "init" ? "init-error" : "error", id: msg.id, message: String((e && e.message) || e) });
+  }
+};
+</script>
+
+<script type="module">
 {
 const VERSION = "0.0.77";
 const CDN = `https://cdn.jsdelivr.net/npm/web-ifc@${VERSION}/`;
 const $ = (id) => document.getElementById(id);
+const src = (id) => $(id).textContent;
+const sharedSource = src("writer-src") + "\n" + src("runner-src");
 const engineEl = $("engine");
 const rowsEl = $("rows");
 const items = [];
-let api = null;
-let busy = false;
+const runners = [];
 
 const mb = (n) => (n / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + " MB";
 const sec = (ms) => (ms / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + " s";
+const num = (n) => Number(n).toLocaleString("pt-BR");
 const pause = () => new Promise((r) => setTimeout(r, 30));
 
-async function loadEngine() {
-  let mod = null;
-  try { mod = await import(CDN + "web-ifc-api.js"); } catch (e) { mod = null; }
-  if (!mod || !mod.IfcAPI) mod = await import(CDN + "+esm");
-  const instance = new mod.IfcAPI();
-  instance.SetWasmPath(CDN, true);
-  await instance.Init(undefined, true);
-  return instance;
+function options() {
+  return {
+    reinforcement: $("optRebar").checked,
+    furniture: $("optFurniture").checked,
+    circleSegments: Number($("optCurves").value)
+  };
 }
 
-const enginePromise = loadEngine().then((a) => {
-  api = a;
-  engineEl.textContent = "Motor IFC pronto (web-ifc " + VERSION + ").";
-  return a;
-}).catch((e) => {
+// ---------- Executores: workers em paralelo, com reserva na própria página ----------
+function workerCount() {
+  const cores = navigator.hardwareConcurrency || 2;
+  const memory = navigator.deviceMemory || 8;
+  if (memory <= 4 || cores <= 2) return 1;
+  return 2;
+}
+
+function startWorker() {
+  return new Promise((resolve, reject) => {
+    let worker;
+    try {
+      const url = URL.createObjectURL(new Blob([sharedSource + "\n" + src("worker-src")], { type: "text/javascript" }));
+      worker = new Worker(url, { type: "module" });
+    } catch (e) { reject(e); return; }
+    const timer = setTimeout(() => { worker.terminate(); reject(new Error("tempo esgotado")); }, 90000);
+    worker.onerror = (e) => { clearTimeout(timer); worker.terminate(); reject(new Error(e.message || "erro no worker")); };
+    worker.onmessage = (ev) => {
+      if (ev.data.cmd === "ready") { clearTimeout(timer); resolve(workerRunner(worker)); }
+      else if (ev.data.cmd === "init-error") { clearTimeout(timer); worker.terminate(); reject(new Error(ev.data.message)); }
+    };
+    worker.postMessage({ cmd: "init", cdn: CDN });
+  });
+}
+
+function workerRunner(worker) {
+  let seq = 0;
+  const pending = new Map();
+  worker.onerror = (e) => { pending.forEach((p) => p.reject(new Error(e.message || "erro no worker"))); pending.clear(); };
+  worker.onmessage = (ev) => {
+    const m = ev.data;
+    const p = pending.get(m.id);
+    if (!p) return;
+    if (m.cmd === "progress") p.progress(m.text, m.pct);
+    else if (m.cmd === "done") { pending.delete(m.id); p.resolve({ gz: m.gz, counts: m.counts }); }
+    else if (m.cmd === "error") { pending.delete(m.id); p.reject(new Error(m.message)); }
+  };
+  return {
+    kind: "worker",
+    run(buffer, name, opts, progress) {
+      return new Promise((resolve, reject) => {
+        const id = ++seq;
+        pending.set(id, { resolve, reject, progress });
+        worker.postMessage({ cmd: "convert", id, buffer, name, options: opts }, [buffer]);
+      });
+    }
+  };
+}
+
+async function startMainThread() {
+  const url = URL.createObjectURL(new Blob([sharedSource], { type: "text/javascript" }));
+  const lib = await import(url);
+  const engine = await lib.loadEngine(CDN);
+  return {
+    kind: "page",
+    async run(buffer, name, opts, progress) {
+      await pause();
+      return lib.runConversion(engine.api, engine.mod, new Uint8Array(buffer), name, opts, async (t, p) => progress(t, p));
+    }
+  };
+}
+
+const ready = (async () => {
+  const wanted = workerCount();
+  for (let i = 0; i < wanted; i++) {
+    try { runners.push(await startWorker()); } catch (e) { console.warn("Worker indisponível:", e); break; }
+  }
+  if (runners.length === 0) runners.push(await startMainThread());
+  const mode = runners[0].kind === "worker"
+    ? `${runners.length} ${runners.length > 1 ? "conversões em paralelo" : "conversão por vez"}, em segundo plano`
+    : "modo simples (a página pode travar durante a conversão)";
+  engineEl.textContent = `Motor IFC pronto (web-ifc ${VERSION}) · ${mode}.`;
+})().catch((e) => {
   engineEl.className = "err";
   engineEl.textContent = "Não foi possível carregar o motor IFC. Verifique a internet e abra esta página no Chrome ou no Edge. Detalhe: " + e;
   throw e;
 });
 
+// ---------- Fila ----------
 function addRow(file) {
   const row = document.createElement("div");
   row.className = "row";
   row.innerHTML = '<div><div class="name"></div><div class="meter"><i></i></div></div><div class="state">Na fila</div><div><button disabled>Baixar</button></div>';
   row.querySelector(".name").textContent = file.name;
-  const item = { file, row, state: row.querySelector(".state"), meter: row.querySelector(".meter i"), button: row.querySelector("button"), blob: null, outName: file.name.replace(/\.ifc$/i, "") + ".ifcgeo" };
+  const item = {
+    file, row,
+    state: row.querySelector(".state"),
+    meter: row.querySelector(".meter i"),
+    button: row.querySelector("button"),
+    blob: null, failed: false, started: false,
+    outName: file.name.replace(/\.ifc$/i, "") + ".ifcgeo"
+  };
   item.button.addEventListener("click", () => download(item));
   if (!items.length) rowsEl.textContent = "";
   rowsEl.appendChild(row);
   items.push(item);
-  return item;
 }
 
 function setState(item, text, cls, pct) {
@@ -424,49 +744,41 @@ function download(item) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-async function gzip(bytes) {
-  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
-  return new Blob([await new Response(stream).arrayBuffer()], { type: "application/octet-stream" });
-}
-
-async function convert(item) {
+async function convert(runner, item) {
   const t0 = performance.now();
   setState(item, "Lendo arquivo…", "", 10);
-  await pause();
-  const source = new Uint8Array(await item.file.arrayBuffer());
-  const a = await enginePromise;
-  setState(item, "Abrindo IFC…", "", 25);
-  await pause();
-  const id = a.OpenModel(source, { COORDINATE_TO_ORIGIN: false, CIRCLE_SEGMENTS: 12 });
-  try {
-    setState(item, "Gerando geometria…", "", 45);
-    await pause();
-    const result = buildIfcGeo(a, id, item.file.name, (text) => setState(item, text, "", 70));
-    setState(item, "Compactando…", "", 90);
-    await pause();
-    item.blob = await gzip(result.bytes);
-    const c = result.counts;
-    setState(item, `${mb(item.file.size)} → ${mb(item.blob.size)} · ${c.elements.toLocaleString("pt-BR")} elementos · ${sec(performance.now() - t0)}`, "ok", 100);
-    item.button.disabled = false;
-  } finally {
-    a.CloseModel(id);
-  }
+  const buffer = await item.file.arrayBuffer();
+  const result = await runner.run(buffer, item.file.name, options(), (text, pct) => setState(item, text, "", pct));
+  item.blob = new Blob([result.gz], { type: "application/octet-stream" });
+  const c = result.counts;
+  const reduction = c.verticesBeforeWeld > 0 ? Math.round((1 - c.vertices / c.verticesBeforeWeld) * 100) : 0;
+  setState(item,
+    `${mb(item.file.size)} → ${mb(item.blob.size)} · ${num(c.elements)} elementos · ${num(c.storeys)} pavimentos · ` +
+    `${num(c.triangles)} triângulos · vértices −${reduction}% · ${sec(performance.now() - t0)}`, "ok", 100);
+  item.button.disabled = false;
+  item.row.classList.add("done");
 }
 
-async function runQueue() {
-  if (busy) return;
-  busy = true;
-  for (const item of items) {
-    if (item.blob || item.failed) continue;
+async function drain(runner) {
+  for (;;) {
+    const item = items.find((i) => !i.started);
+    if (!item) return;
+    item.started = true;
     try {
-      await convert(item);
+      await convert(runner, item);
     } catch (e) {
       item.failed = true;
       setState(item, "Erro: " + (e && e.message ? e.message : e), "err", 0);
     }
+    $("all").disabled = !items.some((i) => i.blob);
   }
-  busy = false;
-  $("all").disabled = !items.some((i) => i.blob);
+}
+
+let draining = null;
+async function runQueue() {
+  await ready;
+  if (draining) return;
+  draining = Promise.all(runners.map(drain)).finally(() => { draining = null; if (items.some((i) => !i.started)) runQueue(); });
 }
 
 function accept(list) {
